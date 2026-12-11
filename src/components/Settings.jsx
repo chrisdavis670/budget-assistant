@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { C, MONO, Card, Button, Field, inputStyle, ask, tell } from "./ui.jsx";
+import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION } from "./ui.jsx";
 import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
 import * as cloud from "../lib/supabase.js";
 import { IS_ELECTRON, saveTextFile, openTextFile } from "../lib/store.js";
@@ -45,9 +45,18 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
     } catch (e) { tell(e.message); }
   };
 
+  const SECTIONS = ["claude", "sync", "phone", "accounts", "imports", "categories", "data", "google"];
+  const [fold, setFold] = useState(0); // bumping it redraws the sections after Open all / Close all
+  const setAll = open => { try { SECTIONS.forEach(k => localStorage.setItem(`ba_open_${k}`, open ? "1" : "0")); } catch {} setFold(f => f + 1); };
+
   return (
-    <div style={{ display: "grid", gap: 16, maxWidth: 760 }}>
-      <Card title="Claude (reads PDFs & receipts, AI suggestions)">
+    <div key={fold} style={{ display: "grid", gap: 16, maxWidth: 760 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: C.muted }}>
+        <span style={{ flex: 1 }}>Budget Assistant <b style={{ color: C.text, fontFamily: MONO }}>{APP_VERSION}</b> · {IS_ELECTRON ? "desktop app" : "phone / web app"}</span>
+        <Button small kind="ghost" onClick={() => setAll(true)}>Open all</Button>
+        <Button small kind="ghost" onClick={() => setAll(false)}>Close all</Button>
+      </div>
+      <Card collapse="claude" title="Claude (reads PDFs & receipts, AI suggestions)">
         <div style={{ display: "grid", gap: 12 }}>
           <Field label="Claude API key" hint="From console.anthropic.com → API Keys. Stored only on this computer.">
             <input type="password" style={inputStyle} value={local.anthropicKey} onChange={e => set("anthropicKey", e.target.value)} placeholder="sk-ant-…" />
@@ -76,7 +85,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
 
       {google && <GoogleCard settings={settings} google={google} />}
 
-      <Card title="Cloud sync (Supabase)" right={<span style={{ fontSize: 12, color: syncStatus.error ? C.loss : C.muted }}>{syncStatus.text}</span>}>
+      <Card collapse="sync" title="Cloud sync (Supabase)" right={<span style={{ fontSize: 12, color: syncStatus.error ? C.loss : C.muted }}>{syncStatus.text}</span>}>
         <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 14 }}>
           Your data always stays on this computer. Turning on sync also keeps a copy in your own Supabase project,
           which is what lets Claude on your iPhone and Apple Watch see it later.
@@ -123,7 +132,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
       <Accounts data={data} actions={actions} />
       <RecentImports data={data} actions={actions} />
 
-      <Card title="Your categories" right={<Button small onClick={() => setNewCat(true)}>+ New category</Button>}>
+      <Card collapse="categories" title="Your categories" right={<Button small onClick={() => setNewCat(true)}>+ New category</Button>}>
         {(data.categories || []).length === 0 ? (
           <div style={{ fontSize: 13, color: C.muted }}>No custom categories yet. Add one here, or pick "+ New category…" from any transaction's category list.</div>
         ) : (
@@ -148,7 +157,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
       </Card>
       {newCat && <NewCategory existing={categoryList(data.categories)} onClose={() => setNewCat(false)} onSave={(n, k) => { actions.addCategory(n, k); setNewCat(false); }} />}
 
-      <Card title="Your data">
+      <Card collapse="data" title="Your data">
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <Button onClick={backup}>Export backup</Button>
           <Button onClick={restore}>Restore from backup</Button>
@@ -185,7 +194,7 @@ function Accounts({ data, actions }) {
       actions.deleteTransactions(data.transactions.filter(t => t.account === a).map(t => t.id));
   };
   return (
-    <Card title="Your accounts">
+    <Card collapse="accounts" title="Your accounts">
       <div style={{ display: "grid", gap: 8 }}>
         {accounts.map(a => editing?.from === a ? (
           <div key={a} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -227,7 +236,7 @@ function RecentImports({ data, actions }) {
       actions.deleteTransactions(data.transactions.filter(t => t.importId === imp.id).map(t => t.id));
   };
   return (
-    <Card title="Recent imports">
+    <Card collapse="imports" title="Recent imports">
       <div style={{ display: "grid", gap: 8 }}>
         {list.map(imp => (
           <div key={imp.id} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
@@ -290,7 +299,7 @@ function GoogleCard({ settings, google }) {
   const KIND_LABELS = { due: "Due dates (with paid / not paid)", closing: "Card statement closing dates", payday: "Paydays", bill: "Recurring bills", reading: "Reading plan (9 AM reminder)" };
   const st = google.status;
   if (!DESKTOP) return (
-    <Card title="Google Calendar">
+    <Card collapse="google" title="Google Calendar">
       <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6 }}>
         Google Calendar sync runs from the app on your PC. Anything you change here, like checking off a day of reading, reaches your phone's calendar the next time the PC app syncs.
         The calendar link you add from your Supabase phone server updates on its own, even with the PC off.
@@ -298,7 +307,7 @@ function GoogleCard({ settings, google }) {
     </Card>
   );
   return (
-    <Card title="Google Calendar (shows on your iPhone)" right={connected
+    <Card collapse="google" title="Google Calendar (shows on your iPhone)" right={connected
       ? <span style={{ fontSize: 12, color: st.state === "error" ? C.loss : C.accent }}>{st.state === "syncing" || st.state === "error" ? st.text : "Connected"}</span>
       : <span style={{ fontSize: 12, color: C.muted }}>Not connected</span>}>
       {!DESKTOP && <div style={{ fontSize: 13, color: C.yellow, marginBottom: 12 }}>Google Calendar sync works in the installed desktop app.</div>}
@@ -411,7 +420,7 @@ function PhoneCard({ settings, phone }) {
   };
   const step = { fontSize: 13, lineHeight: 1.6 };
   return (
-    <Card title="Phone access (Claude on iPhone & Apple Watch, calendar link)" right={<span style={{ fontSize: 12, color: hasKeys ? C.accent : C.muted }}>{hasKeys ? "Keys made" : "Not set up"}</span>}>
+    <Card collapse="phone" title="Phone access (Claude on iPhone & Apple Watch, calendar link)" right={<span style={{ fontSize: 12, color: hasKeys ? C.accent : C.muted }}>{hasKeys ? "Keys made" : "Not set up"}</span>}>
       <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 12 }}>
         A small read-only server in <b style={{ color: C.text }}>your own Supabase project</b> lets Claude answer things like "what's due this week?" or "how much did I spend on dining?",
         and gives your iPhone a private calendar link that updates on its own (no weekly Google sign-in). It reads the copy that Cloud sync keeps, so import as usual and it stays current, even when this PC is off.

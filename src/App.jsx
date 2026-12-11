@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { C, FONT, Button, DialogHost, useIsPhone } from "./components/ui.jsx";
+import { C, FONT, MONO, Button, DialogHost, useIsPhone, APP_VERSION } from "./components/ui.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import Transactions from "./components/Transactions.jsx";
 import Budgets from "./components/Budgets.jsx";
@@ -511,8 +511,9 @@ export default function App() {
         </header>
       ) : (
       <header style={{ display: "flex", alignItems: "center", gap: 18, padding: "14px 24px", borderBottom: `1px solid ${C.border}`, background: C.panel, position: "sticky", top: 0, zIndex: 10 }}>
-        <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: 0.2 }}>
-          <span style={{ color: C.accent }}>●</span> Budget Assistant
+        <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: 0.2, display: "flex", alignItems: "baseline", gap: 6 }}>
+          <span><span style={{ color: C.accent }}>●</span> Budget Assistant</span>
+          <span title="Version of the app that's open" style={{ fontSize: 10, fontWeight: 600, color: C.muted, fontFamily: MONO }}>v{APP_VERSION}</span>
         </div>
         <nav style={{ display: "flex", gap: 4 }}>
           {TABS.map(t => (

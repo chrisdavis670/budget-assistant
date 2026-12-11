@@ -30,16 +30,35 @@ export function money(n, { sign = false, cents = true } = {}) {
   return sign && v > 0 ? `+$${s}` : `$${s}`;
 }
 
-export function Card({ title, right, children, style, pad = 18 }) {
+export const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev";
+
+// Which folded sections are open, remembered on this device
+const openKey = k => `ba_open_${k}`;
+function rememberedOpen(k, fallback) {
+  try { const v = localStorage.getItem(openKey(k)); return v == null ? fallback : v === "1"; } catch { return fallback; }
+}
+
+// `collapse` = a short name: the card folds to its title bar, and remembers open/closed
+export function Card({ title, right, children, style, pad = 18, collapse, defaultOpen = false }) {
+  const [open, setOpen] = useState(() => (collapse ? rememberedOpen(collapse, defaultOpen) : true));
+  const toggle = () => {
+    if (!collapse) return;
+    const next = !open; setOpen(next);
+    try { localStorage.setItem(openKey(collapse), next ? "1" : "0"); } catch {}
+  };
   return (
     <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: pad, ...style }}>
       {(title || right) && (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: pad ? 14 : 0, gap: 12, padding: pad ? 0 : "14px 16px 6px" }}>
-          <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: C.muted }}>{title}</div>
-          {right}
+        <div className="no-wrap" onClick={toggle} role={collapse ? "button" : undefined} aria-expanded={collapse ? open : undefined}
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: open && pad ? 14 : 0, gap: 12, padding: pad ? 0 : "14px 16px 6px", cursor: collapse ? "pointer" : "default", userSelect: collapse ? "none" : undefined }}>
+          <div className="no-wrap" style={{ fontSize: 13, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: C.muted, display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            {collapse && <span style={{ display: "inline-block", flexShrink: 0, transition: "transform 0.15s", transform: open ? "rotate(90deg)" : "none", fontSize: 11 }}>▶</span>}
+            <span style={{ minWidth: 0 }}>{title}</span>
+          </div>
+          {right && <div onClick={e => e.stopPropagation()} style={{ flexShrink: 0 }}>{right}</div>}
         </div>
       )}
-      {children}
+      {open && children}
     </div>
   );
 }
