@@ -145,3 +145,39 @@ test("reading: every book's status for the Library", async () => {
   assert.equal(info("d").status, "library");
   assert.equal(info("e").status, "finished"); assert.equal(info("e").finished, "2026-06-01");
 });
+
+test("reading: reading ahead (even before Jan 1) re-spreads the rest so it still ends Dec 31", async () => {
+  const R = await import("../src/lib/reading.js");
+  const books = R.STARTER_BOOKS.map((b, i) => ({ id: "b" + i, firstPage: 1, track: "main", ...b, planYear: 2027, position: i }));
+  const plan = R.newPlan(2027, { start: "2027-01-01" });
+  plan.schedule = R.buildSchedule(plan, books);
+  const thinketh = books[0];
+  const firstDay = plan.schedule[0].main;
+  assert.deepEqual(firstDay.map(s => [s.from, s.to]), [[1, 9]]);           // Jan 1: As a Man Thinketh pp. 1–9
+
+  // Nothing read: nothing to change
+  assert.equal(R.autoRespread(plan, books, [], "2026-12-11"), null);
+
+  // Dec 11: read pp. 1–9 early → the plan starts at p. 10 and every day after gets a little lighter
+  const log = [{ id: "e1", date: "2026-12-11", done: true, main: { bookId: thinketh.id, page: 9 } }];
+  const p2 = R.autoRespread(plan, books, log, "2026-12-11");
+  assert.ok(p2);
+  assert.equal(p2.schedule[0].main[0].from, 10);
+  const pagesDay = p => p.schedule.find(d => d.date === "2027-03-01").main.reduce((n, s) => n + s.to - s.from + 1, 0);
+  assert.ok(pagesDay(p2) <= pagesDay(plan));
+  assert.equal(p2.schedule.at(-1).date <= "2027-12-31", true);
+  assert.equal(R.autoRespread(p2, books, log, "2026-12-11"), null);        // running it again changes nothing
+
+  // Jan 1: finished the whole book (p. 34, well ahead) → re-spread from Jan 2; Jan 1 stays as it was
+  const log2 = [...log, { id: "e2", date: "2027-01-01", done: true, main: { bookId: thinketh.id, page: 34 } }];
+  const p3 = R.autoRespread(p2, books, log2, "2027-01-01");
+  assert.ok(p3);
+  assert.deepEqual(p3.schedule.filter(d => d.date <= "2027-01-01"), p2.schedule.filter(d => d.date <= "2027-01-01"));
+  const jan2 = p3.schedule.find(d => d.date === "2027-01-02");
+  assert.equal(jan2.main[0].bookId, books[1].id);                          // next day starts the next book
+  assert.equal(jan2.main[0].from, 1);
+
+  // Behind: the plan is left alone
+  const log3 = [{ id: "e3", date: "2027-01-08", done: true, main: { bookId: thinketh.id, page: 5 } }];
+  assert.equal(R.autoRespread(plan, books, log3, "2027-01-08"), null);
+});

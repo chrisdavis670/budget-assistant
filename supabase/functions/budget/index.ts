@@ -563,6 +563,35 @@ function positions(books, log = []) {
   }
   return pos;
 }
+function buildSchedule(plan, books, { from = plan.start, pos = {} } = {}) {
+  const start = from > plan.start ? from : plan.start;
+  const days = readingDates(start, plan.end, plan.catchUpWeeks);
+  const kept = (plan.schedule || []).filter((d) => d.date < start);
+  const fresh = new Map(days.map((d) => [d, { date: d, main: [], side: [] }]));
+  for (const track of TRACKS) {
+    const queue = planBooks(books, plan.year, track).map((b) => ({ b, done: Math.min(bookLength(b), pos[b.id] || 0) })).filter((x) => x.done < bookLength(x.b));
+    const total = queue.reduce((s, x) => s + bookLength(x.b) - x.done, 0);
+    if (!total || !days.length) continue;
+    let qi = 0, at = queue[0].done, placed = 0;
+    days.forEach((d, i) => {
+      const target = Math.round(total * (i + 1) / days.length);
+      let need = target - placed;
+      while (need > 0 && qi < queue.length) {
+        const { b } = queue[qi];
+        const take = Math.min(need, bookLength(b) - at);
+        fresh.get(d)[track].push({ bookId: b.id, from: at + 1, to: at + take });
+        at += take;
+        placed += take;
+        need -= take;
+        if (at >= bookLength(b)) {
+          qi++;
+          at = qi < queue.length ? queue[qi].done : 0;
+        }
+      }
+    });
+  }
+  return [...kept, ...[...fresh.values()].filter((d) => d.main.length || d.side.length)];
+}
 function pace(plan, books, { from = plan.start, pos = {} } = {}) {
   const start = from > plan.start ? from : plan.start;
   const days = readingDates(start, plan.end, plan.catchUpWeeks).length;
@@ -701,6 +730,22 @@ function finishedBooks(books, log = []) {
     });
   }
   return out.sort((a, b) => b.finished.localeCompare(a.finished));
+}
+function autoRespread(plan, books, log, today) {
+  if (!plan?.schedule?.length || today > plan.end) return null;
+  const early = today < plan.start;
+  const pos = positions(books, log);
+  const inPlan = books.filter((b) => b.planYear === plan.year);
+  if (!inPlan.some((b) => (pos[b.id] || 0) > 0)) return null;
+  if (!early) {
+    const st = readingStatus(plan, books, log, today);
+    if (!(st.tracks.main.aheadPages > 0 || st.tracks.side.aheadPages > 0)) return null;
+  }
+  const from = early ? plan.start : addDays3(today, 1);
+  if (from > plan.end) return null;
+  const schedule = buildSchedule(plan, books, { from, pos });
+  if (JSON.stringify(schedule) === JSON.stringify(plan.schedule)) return null;
+  return { ...plan, schedule, builtOn: today };
 }
 
 // src/lib/calendar.js
@@ -1272,12 +1317,14 @@ var TOOLS = [
   },
   {
     name: "log_reading",
-    description: "Check off a reading day and save the 3-line recap (the idea, why it matters, how they'll use it in trading or business). Use when the user says they finished/did their reading. If they didn't say what page they reached, assume they read the full day's assignment. Ask for the recap if they haven't given one (it's how they remember what they read), but still log it if they'd rather not. On Sundays, pass `apply_idea` with the idea they'll use this week. Changes only the reading log.",
+    description: "Check off a reading day and save the 3-line recap (the idea, why it matters, how they'll use it in trading or business). Use when the user says they finished/did their reading, including reading before the plan starts, reading ahead, or catching up on a Sunday. If they didn't say what page they reached, assume they read the full day's assignment. Ask for the recap if they haven't given one (it's how they remember what they read), but still log it if they'd rather not. On Sundays, pass `apply_idea` with the idea they'll use this week (and page_reached too if they also read). When they're ahead of plan, the rest of the plan is spread again automatically so it still ends on time with fewer pages a day. Changes only the reading log (and re-spreads the plan's remaining days).",
     inputSchema: { type: "object", properties: {
       date: { type: "string", description: "YYYY-MM-DD (default today)" },
       page_reached: { type: "number", description: "Printed page they reached in the main book (default: today's target page)" },
       book: { type: "string", description: "Main book title if not today's book" },
       side_reading_done: { type: "boolean", description: "Did they do today's side reading too (default true when there is some)" },
+      side_book: { type: "string", description: "Side book title, when logging side reading on a day without a side assignment (e.g. before the plan starts)" },
+      side_page_reached: { type: "number", description: "Printed page reached in the side book (with side_book)" },
       idea: { type: "string" },
       why: { type: "string", description: "Why it matters" },
       use: { type: "string", description: "How they'll use it in trading or business" },
@@ -1574,10 +1621,10 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
   if (!plan) return NO_PLAN;
   const st = readingStatus(plan, books, log, date);
   const existing = st.entry;
-  const entry = { id: existing?.id || rid(), date, done: args.done !== false, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-  if (st.isSunday) {
-    entry.note = String(args.apply_idea || existing?.note || "").trim();
-  } else {
+  const { user_id: _u, ...prev } = existing || {};
+  const entry = { ...prev, id: existing?.id || rid(), date, done: args.done !== false, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  if (st.isSunday && args.apply_idea) entry.note = String(args.apply_idea).trim();
+  if (!st.isSunday || args.page_reached != null || args.book) {
     let named = findBook(planBooks(books, plan.year, "main"), args.book);
     const goal = st.tracks.main.goal;
     if (!named && args.page_reached != null && st.today) {
@@ -1591,7 +1638,9 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
     const page = args.page_reached != null ? Number(args.page_reached) : named && named.id !== goal?.bookId ? null : goal?.page;
     if (bookId && page != null) entry.main = { bookId, page };
     const sg = st.tracks.side.goal;
-    if (sg && args.side_reading_done !== false) entry.side = { bookId: sg.bookId, page: sg.page };
+    const sideNamed = findBook(planBooks(books, plan.year, "side"), args.side_book);
+    if (sideNamed && args.side_page_reached != null) entry.side = { bookId: sideNamed.id, page: Number(args.side_page_reached) };
+    else if (sg && args.side_reading_done !== false) entry.side = { bookId: sg.bookId, page: sg.page };
     let { idea, why, use } = args;
     if (!idea && args.recap) [idea, why, use] = String(args.recap).split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9])/).map((x) => x.trim()).filter(Boolean);
     const recap = { idea: (idea || existing?.recap?.idea || "").trim(), why: (why || existing?.recap?.why || "").trim(), use: (use || existing?.recap?.use || "").trim() };
@@ -1603,12 +1652,20 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
   const finished = entry.main ? finishedBy(entry, books) : [];
   const newlyDone = finished.filter((b) => !b.finishedOn);
   if (newlyDone.length) await dbWrite("reading_books?on_conflict=id", { body: newlyDone.map((b) => ({ ...TABLES.readingBooks.toRow({ ...b, finishedOn: date, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }), user_id: data.userId })), ...opts });
+  const todayIso = iso5(today);
+  const booksNow = books.map((b) => newlyDone.some((n) => n.id === b.id) ? { ...b, finishedOn: date } : b);
+  const respread = autoRespread(plan, booksNow, after, todayIso);
+  if (respread) {
+    await dbWrite("reading_plans?on_conflict=id", { body: [{ ...TABLES.readingPlans.toRow({ ...respread, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }), user_id: data.userId }], ...opts });
+    plan.schedule = respread.schedule;
+  }
   const next = (plan.schedule || []).find((d) => d.date > date);
   const lines = [
     entry.done ? `\u2713 Checked off ${fmtDay(date)}${entry.main ? ` \u2014 ${books.find((b) => b.id === entry.main.bookId)?.title}, p. ${entry.main.page}` : ""}.` : `Un-checked ${fmtDay(date)}.`,
     entry.recap ? `Recap saved: ${recapText(entry.recap)}` : !st.isSunday && entry.done ? "No recap saved yet \u2014 a 3-line recap (idea, why it matters, how to use it) helps it stick." : "",
     st.isSunday && entry.note ? `This week's idea to apply: ${entry.note}` : "",
-    st2.tracks.main.behindDays ? `Still about ${st2.tracks.main.behindPages} pages behind.` : st2.tracks.main.aheadPages ? `${st2.tracks.main.aheadPages} pages ahead.` : "On track.",
+    st2.starts ? `The plan starts ${fmtDay(st2.starts)}.` : st2.tracks.main.behindDays ? `Still about ${st2.tracks.main.behindPages} pages behind.` : st2.tracks.main.aheadPages ? `${st2.tracks.main.aheadPages} pages ahead.` : "On track.",
+    respread ? "They're ahead, so the rest of the plan was spread again: same end date, a little less each day, and the next books start sooner." : "",
     ...finished.map((b) => `They just finished ${b.title}! Ask for their 1-page summary (top 5 ideas in their own words) and save it with save_book_summary.`),
     next ? `Next: ${fmtDay(next.date)} \u2014 ${dayLabel(next, books)}.` : ""
   ].filter(Boolean);

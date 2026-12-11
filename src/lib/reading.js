@@ -284,3 +284,27 @@ export function bookInfo(book, books, plans = [], log = [], today = iso(new Date
   if (book.planYear != null) return { ...base, status: "scheduled", late: !!(span && span.from < today) };
   return { ...base, status: "library" };
 }
+
+// ── Read ahead? Re-spread the rest ───────────────────────────────────────────
+// When you've read more than the plan expected (including before the plan starts),
+// the pages you still have are spread again over the days left, so the plan still
+// ends on time with fewer pages a day and the next books start sooner. Days up to
+// today keep their history. Behind or on pace: the plan is left alone (no cramming;
+// the "re-spread" offer handles falling far behind).
+// Returns the updated plan, or null when nothing needs to change.
+export function autoRespread(plan, books, log, today) {
+  if (!plan?.schedule?.length || today > plan.end) return null;
+  const early = today < plan.start;
+  const pos = positions(books, log);
+  const inPlan = books.filter(b => b.planYear === plan.year);
+  if (!inPlan.some(b => (pos[b.id] || 0) > 0)) return null;
+  if (!early) {
+    const st = readingStatus(plan, books, log, today);
+    if (!(st.tracks.main.aheadPages > 0 || st.tracks.side.aheadPages > 0)) return null;
+  }
+  const from = early ? plan.start : addDays(today, 1);
+  if (from > plan.end) return null;
+  const schedule = buildSchedule(plan, books, { from, pos });
+  if (JSON.stringify(schedule) === JSON.stringify(plan.schedule)) return null; // already spread this way
+  return { ...plan, schedule, builtOn: today };
+}

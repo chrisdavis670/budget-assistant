@@ -14,6 +14,7 @@ import { loadData, saveData, loadSettings, saveSettings as persistSettings, newI
 import { merchantKey, setCustomCategoryKinds, guessCategory } from "./lib/categorize.js";
 import { monthsWithData } from "./lib/report.js";
 import * as cloud from "./lib/supabase.js";
+import * as R from "./lib/reading.js";
 import { setUsageHooks } from "./lib/ai.js";
 import { cleanDebtFields } from "./lib/debtinfo.js";
 
@@ -232,6 +233,17 @@ export default function App() {
     window.addEventListener("online", onOnline);
     return () => { window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); window.removeEventListener("online", onOnline); };
   }, [syncNow, phone]);
+
+  // Read ahead (in the app, through Claude, or on another device)? Spread the rest of the
+  // reading plan again so it still ends on time with fewer pages a day
+  useEffect(() => {
+    if (!data) return;
+    const today = R.iso(new Date());
+    const plans = (data.readingPlans || []).slice().sort((a, b) => a.start.localeCompare(b.start));
+    const plan = plans.find(p => p.start <= today && today <= p.end) || plans.find(p => p.start > today);
+    const next = R.autoRespread(plan, data.readingBooks || [], data.readingLog || [], today);
+    if (next) actions.saveReading({ plans: [next] });
+  }, [data?.readingLog, data?.readingBooks, data?.readingPlans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Phone access: settings the phone server needs, kept in the cloud ──────
   // (which deposits aren't paychecks, which charges aren't bills, Hide paid, which

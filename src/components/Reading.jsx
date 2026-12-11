@@ -161,15 +161,23 @@ function TodayCard({ plan, books, log, today, save, onFinished }) {
   if (st.starts) {
     const first = st.firstDay;
     return (
-      <Card title="Today">
+      <Card title="Today" right={st.done ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Logged</span> : null}>
         <div style={{ fontSize: 14 }}>Your {plan.year} plan starts <b>{fmtLong(st.starts)}</b>.</div>
-        {first && <div style={{ fontSize: 13, color: C.muted, marginTop: 6 }}>First day: {R.dayLabel(first, books)}</div>}
+        {first && <div style={{ fontSize: 13, color: C.muted, marginTop: 6, marginBottom: 12 }}>First day: {R.dayLabel(first, books)}</div>}
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Starting early? Log the page you're at. The plan then starts from there and spreads the rest to Dec 31, so every day gets a little lighter.</div>
+        <DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} mode="early" />
       </Card>
     );
   }
   if (!st.inPlan) return <Card title="Today"><div style={{ fontSize: 14, color: C.muted }}>This plan ended {fmtLong(plan.end)}. Pick another year above, or add books to a new year.</div></Card>;
-  if (st.isSunday) return <SundayCard plan={plan} books={books} log={log} today={today} entry={st.entry} save={save} />;
-  if (!st.today) return <Card title="Today"><div style={{ fontSize: 14, color: C.muted }}>{main.finished && side.finished ? "🎉 You've finished every book in this plan." : "Nothing scheduled today."}</div></Card>;
+  if (st.isSunday) return <SundayCard plan={plan} books={books} log={log} today={today} entry={st.entry} save={save}
+    extra={<DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} mode="extra" />} />;
+  if (!st.today) return (
+    <Card title="Today">
+      <div style={{ fontSize: 14, color: C.muted, marginBottom: 10 }}>{main.finished && side.finished ? "🎉 You've finished every book in this plan." : "Nothing scheduled today."}</div>
+      {!(main.finished && side.finished) && <DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} mode="extra" />}
+    </Card>
+  );
 
   return (
     <Card title={`Today · ${fmt(today)}`} right={st.done ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Done</span> : <span style={{ fontSize: 12, color: C.muted }}>reminder {time12(plan.reminderTime)}</span>}>
@@ -194,16 +202,21 @@ function Behind({ t }) {
   return null;
 }
 
-function DoneForm({ st, books, plan, save, today, onFinished }) {
+// mode: "today" (a reading day), "early" (before the plan starts), "extra" (Sunday or a
+// day with nothing scheduled: log pages you read anyway)
+function DoneForm({ st, books, plan, save, today, onFinished, mode = "today" }) {
   const e = st.entry;
-  const mainBooks = R.planBooks(books, plan.year, "main");
+  const mainBooks = R.planBooks(books, plan.year, "main"), sideBooks = R.planBooks(books, plan.year, "side");
   const goalMain = st.tracks.main.goal, goalSide = st.tracks.side.goal;
+  const nextMain = st.tracks.main.next, nextSide = st.tracks.side.next;
   const [open, setOpen] = useState(false);
-  const [bookId, setBookId] = useState(e?.main?.bookId || goalMain?.bookId || mainBooks[0]?.id || "");
+  const [bookId, setBookId] = useState(e?.main?.bookId || goalMain?.bookId || nextMain?.bookId || mainBooks[0]?.id || "");
   const [page, setPage] = useState(e?.main?.page ?? goalMain?.page ?? "");
   const [sideDone, setSideDone] = useState(!!e?.side || !!goalSide);
+  const [sideBook, setSideBook] = useState(e?.side?.bookId || nextSide?.bookId || sideBooks[0]?.id || "");
+  const [sidePage, setSidePage] = useState(e?.side?.page ?? "");
   const [idea, setIdea] = useState(e?.recap?.idea || ""), [why, setWhy] = useState(e?.recap?.why || ""), [use, setUse] = useState(e?.recap?.use || "");
-  if (st.done && !open) return (
+  if (st.done && !open && (e?.main || e?.recap)) return (
     <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
       {e.recap?.idea && <div><b>Idea:</b> {e.recap.idea}</div>}
       {e.recap?.why && <div><b>Why it matters:</b> {e.recap.why}</div>}
@@ -211,12 +224,15 @@ function DoneForm({ st, books, plan, save, today, onFinished }) {
       <div><Button small kind="ghost" onClick={() => setOpen(true)}>Edit</Button></div>
     </div>
   );
-  if (!open) return <Button kind="primary" onClick={() => setOpen(true)}>✓ I did today's reading</Button>;
+  if (!open) return mode === "today"
+    ? <Button kind="primary" onClick={() => setOpen(true)}>✓ I did today's reading</Button>
+    : <Button kind={mode === "early" ? "primary" : "default"} onClick={() => setOpen(true)}>{mode === "early" ? "✓ Log what I've read so far" : "+ Log pages I read today"}</Button>;
   const submit = () => {
     const entry = {
-      ...(e?.id ? { id: e.id } : {}), date: today, done: true,
-      main: bookId && page !== "" ? { bookId, page: Number(page) } : undefined,
-      side: sideDone && goalSide ? { bookId: goalSide.bookId, page: goalSide.page } : undefined,
+      ...(e || {}), date: today, done: true, // keeps anything else on today's entry (e.g. Sunday's note)
+      main: bookId && page !== "" ? { bookId, page: Number(page) } : e?.main,
+      side: goalSide ? (sideDone ? { bookId: goalSide.bookId, page: goalSide.page } : undefined)
+        : (sideBook && sidePage !== "" ? { bookId: sideBook, page: Number(sidePage) } : e?.side),
       recap: { idea: idea.trim(), why: why.trim(), use: use.trim() },
     };
     save({ log: [entry] });
@@ -231,10 +247,16 @@ function DoneForm({ st, books, plan, save, today, onFinished }) {
     <div style={{ display: "grid", gap: 10, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: 10 }}>
         <Field label="Book"><select style={inputStyle} value={bookId} onChange={x => setBookId(x.target.value)}>{mainBooks.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}</select></Field>
-        <Field label="I'm at page"><input type="number" style={inputStyle} value={page} onChange={x => setPage(x.target.value)} /></Field>
+        <Field label="I'm at page"><input type="number" inputMode="numeric" style={inputStyle} value={page} onChange={x => setPage(x.target.value)} /></Field>
       </div>
       {goalSide && <label style={{ fontSize: 13, display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={sideDone} onChange={x => setSideDone(x.target.checked)} /> Did the side reading</label>}
-      <div style={{ fontSize: 12, color: C.muted }}>3-line recap (about 2 minutes):</div>
+      {!goalSide && sideBooks.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: 10 }}>
+          <Field label="Side book (optional)"><select style={inputStyle} value={sideBook} onChange={x => setSideBook(x.target.value)}>{sideBooks.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}</select></Field>
+          <Field label="At page"><input type="number" inputMode="numeric" style={inputStyle} value={sidePage} onChange={x => setSidePage(x.target.value)} /></Field>
+        </div>
+      )}
+      <div style={{ fontSize: 12, color: C.muted }}>3-line recap (about 2 minutes){mode === "today" ? "" : ", optional"}:</div>
       <Field label="1. The idea"><input style={inputStyle} value={idea} onChange={x => setIdea(x.target.value)} /></Field>
       <Field label="2. Why it matters"><input style={inputStyle} value={why} onChange={x => setWhy(x.target.value)} /></Field>
       <Field label="3. How I'll use it in trading or business"><input style={inputStyle} value={use} onChange={x => setUse(x.target.value)} /></Field>
@@ -243,12 +265,13 @@ function DoneForm({ st, books, plan, save, today, onFinished }) {
   );
 }
 
-function SundayCard({ plan, books, log, today, entry, save }) {
+function SundayCard({ plan, books, log, today, entry, save, extra }) {
+  const reviewed = entry?.note != null && entry?.note !== ""; // the review saves your idea for the week
   const from = R.weekStart(R.iso(new Date(R.parse(today).getTime() - 86400000)));
   const recaps = R.recapsBetween(log, from, today);
   const [note, setNote] = useState(entry?.note || "");
   return (
-    <Card title={`Sunday review · ${fmt(today)}`} right={entry?.done ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Done</span> : null}>
+    <Card title={`Sunday review · ${fmt(today)}`} right={reviewed ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Done</span> : null}>
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>Re-read this week's recaps (10 minutes), then pick one idea to use this week. Behind? Sunday is a good day to catch up.</div>
       {recaps.length === 0 ? <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>No recaps saved this week.</div> : (
         <div style={{ display: "grid", gap: 10, marginBottom: 12 }}>
@@ -256,7 +279,10 @@ function SundayCard({ plan, books, log, today, entry, save }) {
         </div>
       )}
       <Field label="The idea I'll apply this week"><input style={inputStyle} value={note} onChange={x => setNote(x.target.value)} placeholder="e.g. a journal rule, a habit, or a change to how I review trades" /></Field>
-      <div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => save({ log: [{ ...(entry?.id ? { id: entry.id } : {}), date: today, done: true, note: note.trim() }] })}>{entry?.done ? "Update" : "✓ Done reviewing"}</Button></div>
+      <div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => save({ log: [{ ...(entry || {}), date: today, done: true, note: note.trim() || "✓" }] })}>{reviewed ? "Update" : "✓ Done reviewing"}</Button></div>
+      {extra && <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${C.border}` }}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>Catching up or reading ahead today?</div>{extra}
+      </div>}
     </Card>
   );
 }

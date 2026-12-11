@@ -125,3 +125,29 @@ test("phone server: reading plan — today's pages, check off with recap, recaps
   assert.match(ics, /SUMMARY:🗒️ Reading review/);
   delete DB.reading_books; delete DB.reading_plans; delete DB.reading_log;
 });
+
+test("phone server: telling Claude you read before the plan starts logs it and re-spreads the plan", async () => {
+  const R = await import("../src/lib/reading.js");
+  const { TABLES } = await import("../src/lib/supabase.js");
+  const year = new Date().getFullYear() + 1; // a plan that hasn't started yet
+  const books = R.STARTER_BOOKS.slice(0, 3).map((b, i) => ({ id: "eb" + i, firstPage: 1, track: "main", ...b, planYear: year, position: i }));
+  const plan = R.newPlan(year, { start: `${year}-01-01` });
+  plan.schedule = R.buildSchedule(plan, books);
+  DB.reading_books = books.map(b => ({ ...TABLES.readingBooks.toRow(b), user_id: UID }));
+  DB.reading_plans = [{ ...TABLES.readingPlans.toRow(plan), user_id: UID }];
+  DB.reading_log = [];
+  const writes = [];
+  const fetchW = async (url, init) => {
+    if (init.method === "POST") { const body = JSON.parse(init.body); writes.push({ url, body }); const t = new URL(url).pathname.split("/").pop(); for (const r of body) { DB[t] = (DB[t] || []).filter(x => x.id !== r.id); DB[t].push(r); } return new Response("", { status: 201 }); }
+    return fakeFetch(url, init);
+  };
+  const rpcW = body => handle(new Request("https://demo.supabase.co/functions/v1/budget/mcp", { method: "POST", headers: { Authorization: `Bearer ${ACCESS}` }, body: JSON.stringify(body) }), { fetchImpl: fetchW });
+  const tool = async (name, args = {}) => (await (await rpcW({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()).result;
+  const lg = await tool("log_reading", { book: "As a Man Thinketh", page_reached: 9, idea: "Thoughts shape outcomes" });
+  assert.equal(lg.isError, false, lg.content[0].text);
+  assert.match(lg.content[0].text, /p\. 9/);
+  assert.match(lg.content[0].text, /spread again/);
+  const planWrite = writes.find(w => w.url.includes("reading_plans"));
+  assert.ok(planWrite, "plan re-spread was saved");
+  assert.equal(planWrite.body[0].schedule[0].main[0].from, 10); // Jan 1 now starts at p. 10
+});
