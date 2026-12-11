@@ -265,3 +265,22 @@ export function finishedBooks(books, log = []) {
   }
   return out.sort((a, b) => b.finished.localeCompare(a.finished));
 }
+
+// ── One book at a glance (for the Library) ───────────────────────────────────
+// status: "finished" | "reading" | "scheduled" (in a plan, not started) | "library" (no plan yet)
+export function bookInfo(book, books, plans = [], log = [], today = iso(new Date())) {
+  const fin = finishedBooks([book], log)[0];
+  const length = bookLength(book);
+  const read = Math.min(length, positions(books, log)[book.id] || 0);
+  const mine = log.filter(e => [e.main, e.side].some(p => p?.bookId === book.id)).sort((a, b) => a.date.localeCompare(b.date));
+  const recaps = log.filter(e => e.main?.bookId === book.id && e.recap && (e.recap.idea || e.recap.use)).sort((a, b) => b.date.localeCompare(a.date));
+  const plan = plans.find(p => p.year === book.planYear) || null;
+  const days = (plan?.schedule || []).filter(d => [...d.main, ...d.side].some(s => s.bookId === book.id)).map(d => d.date);
+  const span = days.length ? { from: days[0], to: days.at(-1) } : null;
+  const pct = length ? Math.round((read / length) * 100) : 0;
+  const base = { book, length, read, pct, recaps, plan, span, started: mine[0]?.date || null, page: read ? printed(book, read) : null };
+  if (fin) return { ...base, status: "finished", read: length, pct: 100, finished: fin.finished, started: fin.started, days: fin.days };
+  if (read > 0) return { ...base, status: "reading" };
+  if (book.planYear != null) return { ...base, status: "scheduled", late: !!(span && span.from < today) };
+  return { ...base, status: "library" };
+}

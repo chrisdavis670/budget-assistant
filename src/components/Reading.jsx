@@ -29,7 +29,7 @@ export default function Reading({ data, actions }) {
   const plan = plans.find(p => p.year === year) || current;
   const [editing, setEditing] = useState(null); // book being added/edited
   const [summaryFor, setSummaryFor] = useState(null);
-  const [detail, setDetail] = useState(null); // a finished book to look at
+  const [detail, setDetail] = useState(null); // id of the book whose details are open
 
   const save = (patch) => actions.saveReading(patch);
   // Save books and rebuild every plan they touch
@@ -40,6 +40,28 @@ export default function Reading({ data, actions }) {
     save({ books: changed, plans: touched, deleteBooks });
   };
   const ensurePlan = y => plans.find(p => p.year === y) || R.newPlan(y);
+
+  // Move a book to a year's plan (or back to "not planned"), checking your daily limit
+  const setBookYear = async (b, y) => {
+    const year = y === "" || y == null ? null : Number(y);
+    if (year === (b.planYear ?? null)) return;
+    if (year == null) return saveBooks([{ ...b, planYear: null }]);
+    const p = ensurePlan(year);
+    const position = Math.max(-1, ...books.filter(x => x.planYear === year).map(x => x.position ?? 0)) + 1;
+    const nb = { ...b, planYear: year, position };
+    const nextBooks = books.map(x => (x.id === b.id ? nb : x));
+    const from = today > p.start ? today : p.start, pos = R.positions(books, log);
+    const after = R.totalPace(p, nextBooks, { from, pos });
+    if (!R.fits(after, p) && !await ask(`Adding "${b.title}" to ${year} makes it about ${after} pages (≈${R.minutesFor(after, p)} min) a day, over your ${R.limitOf(p)}-page limit. Add it anyway?`, { ok: "Add anyway", cancel: "Not now" })) return;
+    const touched = [rebuilt(p, nextBooks, log), ...plans.filter(x => x.year === b.planYear).map(x => rebuilt(x, nextBooks, log))];
+    save({ books: [nb], plans: touched });
+  };
+  const deleteBook = async b => {
+    if (!await ask(`Delete "${b.title}"? Its recaps stay in your reading log.`, { ok: "Delete", danger: true })) return false;
+    saveBooks([], { deleteBooks: [b.id] }); return true;
+  };
+  const yearChoices = (() => { const y = new Date().getFullYear(); return [...new Set([y, y + 1, y + 2, ...plans.map(p => p.year)])].sort(); })();
+  const detailBook = detail && books.find(b => b.id === detail);
 
   if (!plans.length && !books.length) return <Welcome onStart={(start) => {
     // A plan starting in November or December runs through the end of next year
@@ -64,7 +86,7 @@ export default function Reading({ data, actions }) {
       {plan && <TodayCard plan={plan} books={books} log={log} today={today} save={save} onFinished={setSummaryFor} />}
       {plan && <PlanCard plan={plan} books={books} log={log} today={today} save={save} saveBooks={saveBooks} ensurePlan={ensurePlan} onEdit={setEditing} />}
       <FinishedCard books={books} log={log} onOpen={setDetail} />
-      <LibraryCard books={books} plans={plans} plan={plan} log={log} saveBooks={saveBooks} save={save} ensurePlan={ensurePlan} onEdit={setEditing} onSummary={setSummaryFor} />
+      <LibraryCard books={books} plans={plans} log={log} today={today} onOpen={setDetail} />
       <RecapsCard log={log} books={books} />
 
       {editing && <BookModal book={editing} plans={plans} onClose={() => setEditing(null)} onSave={async b => {
@@ -98,8 +120,11 @@ export default function Reading({ data, actions }) {
           save({ books: [bk], plans: [rebuilt(target, nextBooks, log)] });
         } else save({ books: [{ ...nb, planYear: null, position: 0 }] });
       }} />}
-      {detail && <BookDetail item={R.finishedBooks(books, log).find(f => f.book.id === detail) || null} onClose={() => setDetail(null)} onSummary={b => { setDetail(null); setSummaryFor(b); }} />}
-      {summaryFor && <SummaryModal book={summaryFor} onClose={() => setSummaryFor(null)} onSave={text => { save({ books: [{ ...summaryFor, summary: text, finishedOn: summaryFor.finishedOn || today }] }); setSummaryFor(null); }} />}
+      {detailBook && <BookDetail info={R.bookInfo(detailBook, books, plans, log, today)} years={yearChoices} onClose={() => setDetail(null)}
+        onYear={y => setBookYear(detailBook, y)} onEdit={() => { setDetail(null); setEditing(detailBook); }}
+        onDelete={async () => { if (await deleteBook(detailBook)) setDetail(null); }}
+        onSummary={() => { setDetail(null); setSummaryFor(detailBook); }} />}
+      {summaryFor && <SummaryModal book={summaryFor} onClose={() => setSummaryFor(null)} onSave={text => { save({ books: [{ ...summaryFor, summary: text }] }); setSummaryFor(null); }} />}
     </div>
   );
 }
@@ -401,42 +426,49 @@ function WeekAhead({ plan, books, today, log }) {
 }
 
 // ── Library: every book, planned or not ──────────────────────────────────────
-function LibraryCard({ books, plans, plan, log, saveBooks, save, ensurePlan, onEdit, onSummary }) {
-  const thisYear = new Date().getFullYear();
-  const years = [...new Set([thisYear, thisYear + 1, thisYear + 2, ...plans.map(p => p.year)])].sort();
-  const others = books.filter(b => b.planYear !== plan?.year).sort((a, b) => (a.planYear ?? 9999) - (b.planYear ?? 9999) || a.title.localeCompare(b.title));
-  const setYear = async (b, y) => {
-    const year = y === "" ? null : Number(y);
-    if (year == null) return saveBooks([{ ...b, planYear: null }]);
-    const p = ensurePlan(year);
-    const position = Math.max(-1, ...books.filter(x => x.planYear === year).map(x => x.position ?? 0)) + 1;
-    const nb = { ...b, planYear: year, position };
-    const nextBooks = books.map(x => (x.id === b.id ? nb : x));
-    const today = todayIso(), from = today > p.start ? today : p.start, pos = R.positions(books, log);
-    const after = R.totalPace(p, nextBooks, { from, pos });
-    if (!R.fits(after, p) && !await ask(`Adding "${b.title}" to ${year} makes it about ${after} pages (≈${R.minutesFor(after, p)} min) a day, over your ${R.limitOf(p)}-page limit. Add it anyway?`, { ok: "Add anyway", cancel: "Not now" })) return;
-    const touched = [rebuilt(p, nextBooks, log), ...plans.filter(x => x.year === b.planYear).map(x => rebuilt(x, nextBooks, log))];
-    save({ books: [nb], plans: touched });
-  };
-  const del = async b => { if (await ask(`Delete "${b.title}" from your library?`, { ok: "Delete", danger: true })) saveBooks([], { deleteBooks: [b.id] }); };
+// Every book you have, with where it stands. Click one for its progress, recaps and summary.
+const STATUS_ORDER = { reading: 0, scheduled: 1, library: 2, finished: 3 };
+function statusText(i) {
+  if (i.status === "finished") return { text: `Finished ${fmt(i.finished)}${i.finished.slice(0, 4) !== String(new Date().getFullYear()) ? ` ${i.finished.slice(0, 4)}` : ""}`, color: C.accent };
+  if (i.status === "reading") return { text: i.book.unitLabel ? `Reading · ${i.pct}%` : `Reading · p. ${i.page} of ${R.printed(i.book, i.length)} · ${i.pct}%`, color: C.blue };
+  if (i.status === "scheduled") {
+    if (i.late) return { text: `Not started · was due ${fmt(i.span.from)}`, color: C.yellow };
+    return { text: i.span ? `Not started · ${i.plan?.year !== new Date().getFullYear() && i.span.from.slice(0, 4) !== String(new Date().getFullYear()) ? `${i.plan.year} plan, ` : ""}starts ${fmt(i.span.from)}` : `Not started · ${i.book.planYear} plan`, color: C.muted };
+  }
+  return { text: "Not started · not in a plan yet", color: C.muted };
+}
+
+function LibraryCard({ books, plans, log, today, onOpen }) {
+  const [show, setShow] = useState("all");
+  const infos = useMemo(() => books.map(b => R.bookInfo(b, books, plans, log, today))
+    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
+      || (a.status === "finished" ? b.finished.localeCompare(a.finished) : 0)
+      || (a.book.planYear ?? 9999) - (b.book.planYear ?? 9999)
+      || (a.span?.from || "").localeCompare(b.span?.from || "")
+      || a.book.title.localeCompare(b.book.title)), [books, plans, log, today]);
+  const count = k => infos.filter(i => (k === "notStarted" ? ["scheduled", "library"].includes(i.status) : i.status === k)).length;
+  const FILTERS = [["all", `All ${infos.length}`], ["reading", `Reading ${count("reading")}`], ["notStarted", `Not started ${count("notStarted")}`], ["finished", `Finished ${count("finished")}`]];
+  const shown = infos.filter(i => show === "all" || (show === "notStarted" ? ["scheduled", "library"].includes(i.status) : i.status === show));
   return (
-    <Card title="Library" right={<span style={{ fontSize: 12, color: C.muted }}>books not in the {plan?.year ?? ""} plan</span>}>
-      {others.length === 0 ? <div style={{ fontSize: 13, color: C.muted }}>Every book is in this plan. Use "+ Add a book" to add more; you'll be asked which year it goes in.</div> : (
-        <div style={{ display: "grid", gap: 6 }}>
-          {others.map(b => (
-            <div key={b.id} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13 }}>
-              <span style={{ flex: 1 }}><b>{b.title}</b><span style={{ color: C.muted }}> · {b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s` : `${b.pages} pages`} · {b.track === "side" ? "side" : "main"}</span></span>
-              <select style={{ ...inputStyle, width: 150 }} value={b.planYear ?? ""} onChange={e => setYear(b, e.target.value)}>
-                <option value="">Not planned yet</option>
-                {years.map(y => <option key={y} value={y}>{y} plan</option>)}
-              </select>
-              <Button small kind="ghost" onClick={() => onEdit(b)}>Edit</Button>
-              <Button small kind="ghost" onClick={() => del(b)}>✕</Button>
-            </div>
-          ))}
+    <Card title="Library">
+      <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
+        {FILTERS.map(([k, label]) => <Button key={k} small kind={show === k ? "primary" : "default"} onClick={() => setShow(k)}>{label}</Button>)}
+      </div>
+      {!shown.length ? <div style={{ fontSize: 13, color: C.muted }}>No books here yet.</div> : (
+        <div style={{ display: "grid", gap: 2 }}>
+          {shown.map(i => {
+            const st = statusText(i);
+            return (
+              <div key={i.book.id} className="drill-row row-grid" onClick={() => onOpen(i.book.id)}
+                style={{ display: "grid", gridTemplateColumns: "1fr 260px 90px", gap: 12, alignItems: "center", fontSize: 13, cursor: "pointer", padding: "7px 6px" }}>
+                <span><b>{i.book.title}</b><span style={{ color: C.muted }}> · {i.book.author}{i.book.track === "side" ? " · side" : ""}</span></span>
+                <span style={{ fontSize: 12, color: st.color }}>{st.text}</span>
+                <span style={{ minWidth: 60 }}><ProgressBar value={i.read} max={i.length} color={i.status === "finished" ? C.accent : C.blue} /></span>
+              </div>
+            );
+          })}
         </div>
       )}
-
     </Card>
   );
 }
@@ -524,18 +556,42 @@ function FinishedCard({ books, log, onOpen }) {
   );
 }
 
-function BookDetail({ item, onClose, onSummary }) {
-  if (!item) return null;
-  const b = item.book;
+function BookDetail({ info, years, onClose, onYear, onEdit, onDelete, onSummary }) {
+  const b = info.book, st = statusText(info);
+  const done = info.status === "finished";
+  const label = { fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 };
   return (
-    <Modal title={b.title} onClose={onClose} width={680} footer={<><Button kind="ghost" onClick={onClose}>Close</Button><Button kind="primary" onClick={() => onSummary(b)}>{b.summary ? "Edit summary" : "Write my 1-page summary"}</Button></>}>
-      <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>{b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s` : `${b.pages} pages`} · started {fmtLong(item.started)} · finished <b style={{ color: C.text }}>{fmtLong(item.finished)}</b> ({item.days} day{item.days === 1 ? "" : "s"})</div>
-      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>Your 1-page summary</div>
+    <Modal title={b.title} onClose={onClose} width={680} footer={<>
+      <Button kind="ghost" onClick={onDelete} style={{ color: C.loss, marginRight: "auto" }}>Delete book</Button>
+      <Button kind="ghost" onClick={onEdit}>Edit</Button>
+      <Button kind={done ? "default" : "primary"} onClick={onClose}>Close</Button>
+      {(done || b.summary) && <Button kind="primary" onClick={onSummary}>{b.summary ? "Edit summary" : "Write my 1-page summary"}</Button>}
+    </>}>
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>
+        {b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s (${b.pages} pages)` : `${b.pages} pages`} · {b.track === "side" ? "side reading" : "main book"}{b.note ? ` · ${b.note}` : ""}
+      </div>
+      <div style={{ fontSize: 14, color: st.color, fontWeight: 600, marginBottom: 8 }}>{st.text}</div>
+      <div style={{ marginBottom: 10 }}><ProgressBar value={info.read} max={info.length} color={done ? C.accent : C.blue} /></div>
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.7, marginBottom: 14 }}>
+        {info.started && <div>Started {fmtLong(info.started)}</div>}
+        {done && <div>Finished <b style={{ color: C.text }}>{fmtLong(info.finished)}</b>{info.days ? ` (${info.days} day${info.days === 1 ? "" : "s"})` : ""}</div>}
+        {!done && info.span && <div>Scheduled {fmtLong(info.span.from)} – {fmtLong(info.span.to)} in your {info.plan.year} plan</div>}
+      </div>
+      {!done && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16, fontSize: 13 }}>
+          <span style={{ color: C.muted }}>Reading plan</span>
+          <select style={{ ...inputStyle, width: 170 }} value={b.planYear ?? ""} onChange={e => onYear(e.target.value)}>
+            <option value="">Not planned yet</option>
+            {years.map(y => <option key={y} value={y}>{y} plan</option>)}
+          </select>
+        </div>
+      )}
+      <div style={label}>Your 1-page summary</div>
       {b.summary ? <div style={{ fontSize: 13, whiteSpace: "pre-wrap", background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, marginBottom: 14 }}>{b.summary}</div>
-        : <div style={{ fontSize: 13, color: C.yellow, marginBottom: 14 }}>Not written yet: your top 5 ideas in your own words (about 20 minutes).</div>}
-      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>Your recaps ({item.recaps.length})</div>
+        : <div style={{ fontSize: 13, color: done ? C.yellow : C.muted, marginBottom: 14 }}>{done ? "Not written yet: your top 5 ideas in your own words (about 20 minutes)." : "You'll write it when you finish the book."}</div>}
+      <div style={label}>Your recaps ({info.recaps.length})</div>
       <div style={{ display: "grid", gap: 8, maxHeight: 340, overflowY: "auto" }}>
-        {item.recaps.length ? item.recaps.map(r => <RecapRow key={r.id} r={r} books={[b]} />) : <div style={{ fontSize: 13, color: C.muted }}>No recaps saved for this book.</div>}
+        {info.recaps.length ? info.recaps.map(r => <RecapRow key={r.id} r={r} books={[b]} />) : <div style={{ fontSize: 13, color: C.muted }}>{info.status === "reading" || done ? "No recaps saved for this book." : "Your daily recaps will show up here once you start."}</div>}
       </div>
     </Modal>
   );

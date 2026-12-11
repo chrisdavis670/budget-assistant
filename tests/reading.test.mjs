@@ -122,3 +122,26 @@ test("reading: finished books shelf with the date you reached the last page", ()
   books[5].finishedOn = "2026-06-30";
   assert.equal(R.finishedBooks(books, log).length, 2);
 });
+
+test("reading: every book's status for the Library", async () => {
+  const R = await import("../src/lib/reading.js");
+  const books = [
+    { id: "a", title: "A", pages: 30, firstPage: 1, planYear: 2027, position: 0 },
+    { id: "b", title: "B", pages: 100, firstPage: 1, planYear: 2027, position: 1 },
+    { id: "c", title: "C", pages: 200, firstPage: 1, planYear: 2027, position: 2 },
+    { id: "d", title: "D", pages: 150, firstPage: 1, planYear: null },
+    { id: "e", title: "E", pages: 90, firstPage: 1, planYear: null, finishedOn: "2026-06-01" },
+  ];
+  const plan = R.newPlan(2027, { start: "2027-01-01" });
+  plan.schedule = R.buildSchedule(plan, books);
+  const log = [
+    { id: "l1", date: "2027-01-04", done: true, main: { bookId: "a", page: 30 }, recap: { idea: "x" } },
+    { id: "l2", date: "2027-01-05", done: true, main: { bookId: "b", page: 40 } },
+  ];
+  const info = id => R.bookInfo(books.find(b => b.id === id), books, [plan], log, "2027-01-05");
+  assert.equal(info("a").status, "finished"); assert.equal(info("a").finished, "2027-01-04"); assert.equal(info("a").recaps.length, 1);
+  assert.equal(info("b").status, "reading"); assert.equal(info("b").page, 40); assert.equal(info("b").pct, 40);
+  assert.equal(info("c").status, "scheduled"); assert.ok(info("c").span.from > "2027-01-05");
+  assert.equal(info("d").status, "library");
+  assert.equal(info("e").status, "finished"); assert.equal(info("e").finished, "2026-06-01");
+});
