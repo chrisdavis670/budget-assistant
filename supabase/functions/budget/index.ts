@@ -84,6 +84,7 @@ var TABLES = {
       position: int(b.position) ?? 0,
       summary: b.summary || null,
       finished_on: b.finishedOn || null,
+      cover_url: b.cover || null,
       updated_at: b.updatedAt
     }),
     fromRow: (r) => ({
@@ -99,6 +100,7 @@ var TABLES = {
       position: Number(r.position) || 0,
       summary: r.summary || "",
       finishedOn: r.finished_on || null,
+      cover: r.cover_url || "",
       updatedAt: r.updated_at
     })
   },

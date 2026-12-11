@@ -141,10 +141,10 @@ export const TABLES = {
     table: "reading_books",
     toRow: b => ({ id: b.id, title: b.title, author: b.author || null, pages: Math.round(Number(b.pages) || 1), first_page: int(b.firstPage) || 1, track: b.track || "main",
       unit_label: b.unitLabel || null, unit_count: int(b.unitCount), note: b.note || null, plan_year: int(b.planYear), position: int(b.position) ?? 0,
-      summary: b.summary || null, finished_on: b.finishedOn || null, updated_at: b.updatedAt }),
+      summary: b.summary || null, finished_on: b.finishedOn || null, cover_url: b.cover || null, updated_at: b.updatedAt }),
     fromRow: r => ({ id: r.id, title: r.title, author: r.author || "", pages: Number(r.pages), firstPage: Number(r.first_page) || 1, track: r.track || "main",
       ...(r.unit_label ? { unitLabel: r.unit_label, unitCount: Number(r.unit_count) } : {}), note: r.note || "", planYear: r.plan_year ?? null, position: Number(r.position) || 0,
-      summary: r.summary || "", finishedOn: r.finished_on || null, updatedAt: r.updated_at }),
+      summary: r.summary || "", finishedOn: r.finished_on || null, cover: r.cover_url || "", updatedAt: r.updated_at }),
   },
   readingPlans: {
     table: "reading_plans",
@@ -176,15 +176,33 @@ export async function pushPrefs({ prefs, accessKey, calendarKey }) {
 }
 export const cloudUrl = () => cfg.url;
 
+// Columns a newer app version sends but your Supabase doesn't have yet (schema.sql not
+// re-run). They're left out so everything else still syncs; the app asks you to update.
+export const missingColumns = new Set();
+const missingColumn = e => String(e?.message || e).match(/Could not find the '(\w+)' column/)?.[1] || null;
+
 export async function cloudUpsert(kind, items) {
   const t = TABLES[kind];
   if (!items.length) return;
   for (let i = 0; i < items.length; i += 500) {
-    await rest(`${t.table}?on_conflict=id`, {
-      method: "POST",
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify(items.slice(i, i + 500).map(t.toRow)),
-    });
+    for (let tries = 0; ; tries++) {
+      const rows = items.slice(i, i + 500).map(t.toRow).map(r => {
+        for (const c of missingColumns) if (c.startsWith(t.table + ".")) delete r[c.slice(t.table.length + 1)];
+        return r;
+      });
+      try {
+        await rest(`${t.table}?on_conflict=id`, {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(rows),
+        });
+        break;
+      } catch (e) {
+        const col = missingColumn(e);
+        if (!col || tries > 5 || missingColumns.has(`${t.table}.${col}`)) throw e;
+        missingColumns.add(`${t.table}.${col}`);
+      }
+    }
   }
 }
 

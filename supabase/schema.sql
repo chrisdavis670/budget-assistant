@@ -112,6 +112,8 @@ create table if not exists public.reading_books (
   finished_on date,
   updated_at  timestamptz not null default now()
 );
+alter table public.reading_books add column if not exists cover_url text;  -- the book's cover picture (a web address)
+
 create table if not exists public.reading_plans (
   id             text primary key,
   user_id        uuid not null default auth.uid() references auth.users(id) on delete cascade,

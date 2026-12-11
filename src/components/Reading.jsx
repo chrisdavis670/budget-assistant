@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { C, MONO, Card, Button, Field, Modal, ProgressBar, inputStyle, ask, tell } from "./ui.jsx";
 import * as R from "../lib/reading.js";
+import { searchBooks, findCover } from "../lib/books.js";
 import { newId } from "../lib/store.js";
 
 const todayIso = () => R.iso(new Date());
@@ -86,7 +87,7 @@ export default function Reading({ data, actions }) {
       {plan && <TodayCard plan={plan} books={books} log={log} today={today} save={save} onFinished={setSummaryFor} />}
       {plan && <PlanCard plan={plan} books={books} log={log} today={today} save={save} saveBooks={saveBooks} ensurePlan={ensurePlan} onEdit={setEditing} />}
       <FinishedCard books={books} log={log} onOpen={setDetail} />
-      <LibraryCard books={books} plans={plans} log={log} today={today} onOpen={setDetail} />
+      <LibraryCard books={books} plans={plans} log={log} today={today} onOpen={setDetail} saveCovers={found => save({ books: found })} />
       <RecapsCard log={log} books={books} />
 
       {editing && <BookModal book={editing} plans={plans} onClose={() => setEditing(null)} onSave={async b => {
@@ -464,8 +465,20 @@ function statusText(i) {
   return { text: "Not started · not in a plan yet", color: C.muted };
 }
 
-function LibraryCard({ books, plans, log, today, onOpen }) {
+function LibraryCard({ books, plans, log, today, onOpen, saveCovers }) {
   const [show, setShow] = useState("all");
+  const [coverJob, setCoverJob] = useState(null); // { done, total, found }
+  const noCover = books.filter(b => !b.cover);
+  const findCovers = async () => {
+    const found = [];
+    setCoverJob({ done: 0, total: noCover.length, found: 0 });
+    for (const [k, b] of noCover.entries()) {
+      try { const cover = await findCover(b); if (cover) found.push({ ...b, cover }); } catch {}
+      setCoverJob({ done: k + 1, total: noCover.length, found: found.length });
+    }
+    if (found.length) saveCovers(found); // covers only: your schedule is untouched
+    setTimeout(() => setCoverJob(null), 4000);
+  };
   const infos = useMemo(() => books.map(b => R.bookInfo(b, books, plans, log, today))
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
       || (a.status === "finished" ? b.finished.localeCompare(a.finished) : 0)
@@ -476,7 +489,9 @@ function LibraryCard({ books, plans, log, today, onOpen }) {
   const FILTERS = [["all", `All ${infos.length}`], ["reading", `Reading ${count("reading")}`], ["notStarted", `Not started ${count("notStarted")}`], ["finished", `Finished ${count("finished")}`]];
   const shown = infos.filter(i => show === "all" || (show === "notStarted" ? ["scheduled", "library"].includes(i.status) : i.status === show));
   return (
-    <Card title="Library">
+    <Card title="Library" right={coverJob
+      ? <span style={{ fontSize: 12, color: C.muted }}>{coverJob.done < coverJob.total ? `Finding covers… ${coverJob.done} of ${coverJob.total}` : `Found ${coverJob.found} of ${coverJob.total} covers`}</span>
+      : noCover.length > 0 ? <Button small kind="ghost" onClick={findCovers} title="Looks up each book's cover on Open Library (free)">Find covers ({noCover.length})</Button> : null}>
       <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
         {FILTERS.map(([k, label]) => <Button key={k} small kind={show === k ? "primary" : "default"} onClick={() => setShow(k)}>{label}</Button>)}
       </div>
@@ -486,8 +501,8 @@ function LibraryCard({ books, plans, log, today, onOpen }) {
             const st = statusText(i);
             return (
               <div key={i.book.id} className="drill-row row-grid" onClick={() => onOpen(i.book.id)}
-                style={{ display: "grid", gridTemplateColumns: "1fr 260px 90px", gap: 12, alignItems: "center", fontSize: 13, cursor: "pointer", padding: "7px 6px" }}>
-                <span><b>{i.book.title}</b><span style={{ color: C.muted }}> · {i.book.author}{i.book.track === "side" ? " · side" : ""}</span></span>
+                style={{ display: "grid", gridTemplateColumns: "1fr 260px 90px", gap: 12, alignItems: "center", fontSize: 13, cursor: "pointer", padding: "6px 6px" }}>
+                <span className="no-wrap" style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0 }}><Cover book={i.book} size={26} /><span><b>{i.book.title}</b><span style={{ color: C.muted }}> · {i.book.author}{i.book.track === "side" ? " · side" : ""}</span></span></span>
                 <span style={{ fontSize: 12, color: st.color }}>{st.text}</span>
                 <span style={{ minWidth: 60 }}><ProgressBar value={i.read} max={i.length} color={i.status === "finished" ? C.accent : C.blue} /></span>
               </div>
@@ -512,8 +527,60 @@ function RecapsCard({ log, books }) {
 }
 
 // ── Add / edit a book ────────────────────────────────────────────────────────
+// A book's cover, or a plain tile with its initials when there isn't one (or it won't load)
+function Cover({ book, src, size = 40 }) {
+  const [bad, setBad] = useState(false);
+  const url = src ?? book?.cover;
+  const w = size, h = Math.round(size * 1.5);
+  if (url && !bad) return <img src={url} alt="" onError={() => setBad(true)} loading="lazy" referrerPolicy="no-referrer"
+    style={{ width: w, height: h, objectFit: "cover", borderRadius: 3, flexShrink: 0, background: C.bg, border: `1px solid ${C.border}` }} />;
+  const initials = String(book?.title || "?").replace(/^(the|a|an) /i, "").split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase();
+  return <div style={{ width: w, height: h, borderRadius: 3, flexShrink: 0, background: C.bg, border: `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: Math.max(9, size / 3.2), fontWeight: 700, color: C.muted }}>{initials}</div>;
+}
+
+// Search the public book catalogs and fill in the form from a result
+function BookLookup({ initial, onPick }) {
+  const [q, setQ] = useState(initial || "");
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState(null);
+  const [err, setErr] = useState("");
+  const go = async () => {
+    if (q.trim().length < 2) return;
+    setBusy(true); setErr("");
+    try { setResults(await searchBooks(q)); } catch (e) { setErr(e.message); setResults(null); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12 }}>
+      <div style={{ display: "flex", gap: 8 }} className="no-wrap">
+        <input style={{ ...inputStyle, flex: 1 }} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), go())}
+          placeholder="Look up a book: title, author or ISBN" autoFocus={!initial} />
+        <Button kind="primary" onClick={go} disabled={busy}>{busy ? "Searching…" : "Search"}</Button>
+      </div>
+      {err && <div style={{ fontSize: 12, color: C.loss, marginTop: 8 }}>{err}</div>}
+      {results && !results.length && <div style={{ fontSize: 12, color: C.muted, marginTop: 8 }}>Nothing found. Try fewer words, or fill in the details below yourself.</div>}
+      {results?.length > 0 && (
+        <div style={{ display: "grid", gap: 4, marginTop: 10, maxHeight: 300, overflowY: "auto" }}>
+          {results.map(r => (
+            <div key={r.id} className="drill-row no-wrap" onClick={() => { onPick(r); setResults(null); }}
+              style={{ display: "flex", gap: 10, alignItems: "center", padding: 6, cursor: "pointer", borderRadius: 6 }}>
+              <Cover book={r} size={32} />
+              <div style={{ minWidth: 0, fontSize: 13 }}>
+                <div style={{ fontWeight: 600 }}>{r.title}</div>
+                <div style={{ color: C.muted, fontSize: 12 }}>{[r.author, r.year, r.pages ? `${r.pages} pages` : "pages unknown"].filter(Boolean).join(" · ")}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>From Open Library (and Google Books when needed). Only your search words are sent. Free, no Claude credits.</div>
+    </div>
+  );
+}
+
 function BookModal({ book, onClose, onSave }) {
-  const [f, setF] = useState({ title: "", author: "", pages: "", firstPage: 1, track: "main", unitLabel: "", unitCount: "", note: "", ...book });
+  const [f, setF] = useState({ title: "", author: "", pages: "", firstPage: 1, track: "main", unitLabel: "", unitCount: "", note: "", cover: "", ...book });
+  const [picked, setPicked] = useState(null);
   const set = (k, v) => setF({ ...f, [k]: v });
   const ok = f.title.trim() && Number(f.pages) > 0 && (!f.unitLabel || Number(f.unitCount) > 0);
   const out = () => ({ ...f, title: f.title.trim(), author: f.author.trim(), pages: Math.round(Number(f.pages)), firstPage: Number(f.firstPage) || 1,
@@ -522,8 +589,21 @@ function BookModal({ book, onClose, onSave }) {
     <Modal title={book.id ? "Edit book" : "Add a book"} onClose={onClose} width={560}
       footer={<><Button kind="ghost" onClick={onClose}>Cancel</Button><Button kind="primary" disabled={!ok} onClick={() => onSave(out())}>Save</Button></>}>
       <div style={{ display: "grid", gap: 12 }}>
+        <BookLookup initial={book.id ? f.title : ""} onPick={r => {
+          setF({ ...f, title: r.title, author: r.author || f.author, pages: r.pages || f.pages, cover: r.cover || f.cover || "" });
+          setPicked(r);
+        }} />
+        {picked && <div style={{ fontSize: 12, color: C.accent }}>Filled in from {picked.source}.{picked.pages ? " The page count is typical for this book. Check your copy's last page and change it if needed." : " No page count was listed, so enter your copy's."}</div>}
+        <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }} className="no-wrap">
+          <div style={{ display: "grid", gap: 6, justifyItems: "center" }}>
+            <Cover book={f} size={64} />
+            {f.cover && <Button small kind="ghost" onClick={() => set("cover", "")}>Remove</Button>}
+          </div>
+          <div style={{ display: "grid", gap: 12, flex: 1, minWidth: 0 }}>
         <Field label="Title"><input style={inputStyle} value={f.title} onChange={e => set("title", e.target.value)} /></Field>
         <Field label="Author"><input style={inputStyle} value={f.author} onChange={e => set("author", e.target.value)} /></Field>
+          </div>
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
           <Field label="Pages to read" hint="Your copy's page count"><input type="number" style={inputStyle} value={f.pages} onChange={e => set("pages", e.target.value)} /></Field>
           <Field label="Starts on printed page" hint="Usually 1"><input type="number" style={inputStyle} value={f.firstPage} onChange={e => set("firstPage", e.target.value)} /></Field>
@@ -570,7 +650,7 @@ function FinishedCard({ books, log, onOpen }) {
       <div style={{ display: "grid", gap: 4 }}>
         {shown.map(f => (
           <div key={f.book.id} className="drill-row row-grid" onClick={() => onOpen(f.book.id)} style={{ display: "grid", gridTemplateColumns: "1fr 120px 110px 90px 130px", gap: 10, alignItems: "center", fontSize: 13, cursor: "pointer", padding: "6px 6px" }}>
-            <span><b>{f.book.title}</b><span style={{ color: C.muted }}> · {f.book.author}</span></span>
+            <span className="no-wrap" style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0 }}><Cover book={f.book} size={26} /><span><b>{f.book.title}</b><span style={{ color: C.muted }}> · {f.book.author}</span></span></span>
             <span style={{ fontFamily: MONO, fontSize: 12 }}>{fmt(f.finished)}</span>
             <span style={{ color: C.muted, fontSize: 12 }}>{f.days} day{f.days === 1 ? "" : "s"}</span>
             <span style={{ color: C.muted, fontSize: 12 }}>{f.recaps.length} recap{f.recaps.length === 1 ? "" : "s"}</span>
@@ -593,11 +673,16 @@ function BookDetail({ info, years, onClose, onYear, onEdit, onDelete, onSummary 
       <Button kind={done ? "default" : "primary"} onClick={onClose}>Close</Button>
       {(done || b.summary) && <Button kind="primary" onClick={onSummary}>{b.summary ? "Edit summary" : "Write my 1-page summary"}</Button>}
     </>}>
+      <div className="no-wrap" style={{ display: "flex", gap: 14, alignItems: "flex-start", marginBottom: 6 }}>
+        <Cover book={b} size={72} />
+        <div style={{ minWidth: 0, flex: 1 }}>
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>
         {b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s (${b.pages} pages)` : `${b.pages} pages`} · {b.track === "side" ? "side reading" : "main book"}{b.note ? ` · ${b.note}` : ""}
       </div>
       <div style={{ fontSize: 14, color: st.color, fontWeight: 600, marginBottom: 8 }}>{st.text}</div>
       <div style={{ marginBottom: 10 }}><ProgressBar value={info.read} max={info.length} color={done ? C.accent : C.blue} /></div>
+        </div>
+      </div>
       <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.7, marginBottom: 14 }}>
         {info.started && <div>Started {fmtLong(info.started)}</div>}
         {done && <div>Finished <b style={{ color: C.text }}>{fmtLong(info.finished)}</b>{info.days ? ` (${info.days} day${info.days === 1 ? "" : "s"})` : ""}</div>}

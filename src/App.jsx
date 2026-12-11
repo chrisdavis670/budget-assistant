@@ -196,6 +196,7 @@ export default function App() {
       const next = { ...d, pendingDeletes: {} };
       const missing = [];
       const deleted = await cloud.cloudLoadDeleted(); // what was deleted on any device
+      cloud.missingColumns.clear(); // re-check each sync, in case Supabase was updated
       for (const kind of cloud.SYNCED_KINDS) {
         let remote;
         try { remote = (await cloud.cloudLoad(kind)) || []; }
@@ -209,10 +210,10 @@ export default function App() {
       }
       dataRef.current = next; setData(next); await saveData(next);
       lastSync.current = Date.now();
-      const behind = missing.length || cloud.deletesNotShared;
+      const behind = missing.length || cloud.deletesNotShared || cloud.missingColumns.size;
       setSyncStatus(behind
         ? { text: "Synced, but Supabase needs an update", error: true,
-            detail: `Run the latest supabase/schema.sql again in Supabase's SQL Editor (it's safe to run again).${cloud.deletesNotShared ? " Until then, things you delete on one device come back from the other." : ""}${missing.length ? ` Not syncing yet: ${missing.join(", ")}.` : ""}` }
+            detail: `Run the latest supabase/schema.sql again in Supabase's SQL Editor (it's safe to run again).${cloud.deletesNotShared ? " Until then, things you delete on one device come back from the other." : ""}${missing.length ? ` Not syncing yet: ${missing.join(", ")}.` : ""}${cloud.missingColumns.size ? " Until then, book covers stay on this device." : ""}` }
         : { text: `Synced ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` });
     } catch (e) {
       setSyncStatus({ text: "Sync failed", error: true, detail: cloud.explainError(e) });
