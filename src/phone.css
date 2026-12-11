@@ -1,3 +1,5 @@
+@keyframes spin { to { transform: rotate(360deg); } }
+
 /* Phone layout. The screens are built with inline styles for the PC window;
    on a narrow screen these rules stack them so nothing runs off the side. */
 

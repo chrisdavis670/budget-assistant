@@ -62,6 +62,25 @@ const PHONE_TABS = [
   ["Calendar", "Calendar", "M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4"],
   ["Reading", "Reading", "M4 5a2 2 0 0 1 2-2h6v17H6a2 2 0 0 0-2 2z M20 5a2 2 0 0 0-2-2h-6v17h6a2 2 0 0 1 2 2z"],
 ];
+// Sync from any page: shows the last sync, tap to sync now
+function SyncButton({ status, onSync, compact }) {
+  const signedIn = cloud.isSignedIn();
+  const busy = status.text === "Syncing…";
+  if (!signedIn) return <span style={{ fontSize: compact ? 11 : 12, color: C.muted }}>Local only</span>;
+  const label = busy ? "Syncing…" : status.error ? (compact ? "Sync failed" : status.text) : compact ? "Sync" : status.text;
+  return (
+    <button onClick={() => !busy && onSync()} title={status.detail || "Tap to sync now"} aria-label="Sync now"
+      style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: `1px solid ${status.error ? C.loss + "66" : C.border}`, borderRadius: 8,
+        padding: compact ? "5px 8px" : "5px 10px", fontSize: compact ? 11 : 12, fontFamily: FONT, color: status.error ? C.loss : C.muted, cursor: busy ? "default" : "pointer", whiteSpace: "nowrap", maxWidth: compact ? 110 : 340, overflow: "hidden", textOverflow: "ellipsis" }}>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        style={{ flexShrink: 0, animation: busy ? "spin 0.9s linear infinite" : "none" }}>
+        <path d="M21 12a9 9 0 1 1-2.6-6.4" /><path d="M21 3v6h-6" />
+      </svg>
+      {label}
+    </button>
+  );
+}
+
 const Icon = ({ d }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
@@ -175,6 +194,7 @@ export default function App() {
       for (const [kind, ids] of Object.entries(pending)) if (ids.length) await cloud.cloudDelete(kind, ids);
       const next = { ...d, pendingDeletes: {} };
       const missing = [];
+      const deleted = await cloud.cloudLoadDeleted(); // what was deleted on any device
       for (const kind of cloud.SYNCED_KINDS) {
         let remote;
         try { remote = (await cloud.cloudLoad(kind)) || []; }
@@ -182,14 +202,16 @@ export default function App() {
           if (/does not exist|PGRST205|schema cache|404/i.test(e.message)) { missing.push(kind); next[kind] = d[kind] || []; continue; }
           throw e;
         }
-        const { merged, toPush } = cloud.mergeById(d[kind] || [], remote.filter(r => !(pending[kind] || []).includes(r.id)));
+        const { merged, toPush } = cloud.mergeById(d[kind] || [], remote.filter(r => !(pending[kind] || []).includes(r.id)), deleted[cloud.TABLES[kind].table]);
         next[kind] = merged;
         if (toPush.length) await cloud.cloudUpsert(kind, toPush);
       }
       dataRef.current = next; setData(next); await saveData(next);
       lastSync.current = Date.now();
-      setSyncStatus(missing.length
-        ? { text: "Synced, except reading: run the updated schema.sql in Supabase", error: true }
+      const behind = missing.length || cloud.deletesNotShared;
+      setSyncStatus(behind
+        ? { text: "Synced, but Supabase needs an update", error: true,
+            detail: `Run the latest supabase/schema.sql again in Supabase's SQL Editor (it's safe to run again).${cloud.deletesNotShared ? " Until then, things you delete on one device come back from the other." : ""}${missing.length ? ` Not syncing yet: ${missing.join(", ")}.` : ""}` }
         : { text: `Synced ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` });
     } catch (e) {
       setSyncStatus({ text: "Sync failed", error: true, detail: cloud.explainError(e) });
@@ -481,7 +503,7 @@ export default function App() {
         <header className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 10, padding: "calc(10px + env(safe-area-inset-top)) 14px 10px", borderBottom: `1px solid ${C.border}`, background: C.panel, position: "sticky", top: 0, zIndex: 10 }}>
           <div style={{ fontWeight: 800, fontSize: 16 }}><span style={{ color: C.accent }}>●</span> {tab === "Dashboard" ? "Budget Assistant" : tab}</div>
           <div style={{ flex: 1 }} />
-          <span style={{ fontSize: 11, color: syncStatus.error ? C.loss : C.muted, maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cloud.isSignedIn() ? "☁ " : ""}{syncStatus.text}</span>
+          <SyncButton status={syncStatus} onSync={syncNow} compact />
           <Button small kind="primary" onClick={startImport} title="Import statements">↑ Import</Button>
           <button aria-label="Settings" onClick={() => go("Settings")} style={{ background: "none", border: "none", color: tab === "Settings" ? C.accent : C.muted, padding: 4, width: 32, height: 32 }}>
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
@@ -501,9 +523,7 @@ export default function App() {
           ))}
         </nav>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 12, color: syncStatus.error ? C.loss : C.muted }} title={syncStatus.detail || "Cloud sync status"}>
-          {cloud.isSignedIn() ? "☁ " : ""}{syncStatus.text}
-        </span>
+        <SyncButton status={syncStatus} onSync={syncNow} />
         <Button kind="primary" onClick={startImport}>↑ Import statements</Button>
       </header>
       )}

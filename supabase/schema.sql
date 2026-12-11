@@ -149,11 +149,21 @@ create table if not exists public.app_prefs (
   updated_at   timestamptz not null default now()
 );
 
+-- What you deleted, and when, so every device deletes it too (otherwise a device
+-- that still has its copy would upload it again on its next sync)
+create table if not exists public.deleted_items (
+  id         text primary key,                    -- "<table>:<item id>"
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  table_name text not null,
+  item_id    text not null,
+  deleted_at timestamptz not null default now()
+);
+
 -- ── Row Level Security ──────────────────────────────────────────────────────
 do $$
 declare t text;
 begin
-  foreach t in array array['transactions', 'budgets', 'debts', 'category_rules', 'custom_categories', 'app_prefs', 'reading_books', 'reading_plans', 'reading_log'] loop
+  foreach t in array array['transactions', 'budgets', 'debts', 'category_rules', 'custom_categories', 'app_prefs', 'reading_books', 'reading_plans', 'reading_log', 'deleted_items'] loop
     -- Supabase no longer opens new tables to the app automatically (2026): allow your
     -- signed-in account and the phone server only. Anonymous visitors get nothing.
     execute format('revoke all on public.%I from anon', t);

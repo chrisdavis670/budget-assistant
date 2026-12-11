@@ -190,10 +190,41 @@ export async function cloudUpsert(kind, items) {
 
 export async function cloudDelete(kind, ids) {
   const t = TABLES[kind];
+  if (!ids.length) return;
+  // Remember the delete first, so your other devices delete it too
+  const at = new Date().toISOString();
+  for (let i = 0; i < ids.length; i += 500) {
+    try {
+      await rest("deleted_items?on_conflict=id", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(ids.slice(i, i + 500).map(id => ({ id: `${t.table}:${id}`, table_name: t.table, item_id: String(id), deleted_at: at }))),
+      });
+    } catch (e) { if (!isMissingTable(e)) throw e; deletesNotShared = true; }
+  }
   for (let i = 0; i < ids.length; i += 100) {
     const list = ids.slice(i, i + 100).map(id => `"${String(id).replace(/"/g, "")}"`).join(",");
     await rest(`${t.table}?id=in.(${encodeURIComponent(list)})`, { method: "DELETE" });
   }
+}
+
+// Set when Supabase doesn't have the deleted_items table yet (older schema.sql)
+export let deletesNotShared = false;
+export const isMissingTable = e => /does not exist|PGRST205|schema cache|404/i.test(String(e?.message || e));
+
+// Everything deleted on any device: { table → Map(item id → when) }
+export async function cloudLoadDeleted() {
+  const out = {};
+  try {
+    for (let from = 0; ; from += 1000) {
+      const rows = await rest("deleted_items?select=table_name,item_id,deleted_at&order=id", { headers: { Range: `${from}-${from + 999}`, Prefer: "" } });
+      if (!Array.isArray(rows)) break;
+      for (const r of rows) (out[r.table_name] ||= new Map()).set(r.item_id, r.deleted_at);
+      if (rows.length < 1000) break;
+    }
+    deletesNotShared = false;
+  } catch (e) { if (!isMissingTable(e)) throw e; deletesNotShared = true; }
+  return out;
 }
 
 export async function cloudLoad(kind) {
@@ -208,17 +239,26 @@ export async function cloudLoad(kind) {
   return out;
 }
 
-// Newest updatedAt wins for each id. Returns merged list + which local items the cloud is missing/behind on.
-export function mergeById(local, remote) {
+// Newest change wins for each id. Times are compared as moments, not text: the app writes
+// "…T06:42:25.123Z" and Supabase sends back "…T06:42:25.123+00:00" for the same moment.
+// `deleted` (id → when it was deleted) keeps a device from uploading again something you
+// deleted on another device, unless it was changed after the delete.
+const when = s => Date.parse(s || "") || 0;
+export function mergeById(local, remote, deleted = new Map()) {
   const byId = new Map(local.map(x => [x.id, x]));
   const toPush = [];
   const remoteIds = new Set();
+  const gone = x => deleted.has(x.id) && when(x.updatedAt) <= when(deleted.get(x.id));
   for (const r of remote) {
     remoteIds.add(r.id);
     const l = byId.get(r.id);
-    if (!l || (r.updatedAt || "") > (l.updatedAt || "")) byId.set(r.id, r);
-    else if ((l.updatedAt || "") > (r.updatedAt || "")) toPush.push(l);
+    if (!l || when(r.updatedAt) > when(l.updatedAt)) byId.set(r.id, r);
+    else if (when(l.updatedAt) > when(r.updatedAt)) toPush.push(l);
   }
-  for (const l of local) if (!remoteIds.has(l.id)) toPush.push(l);
+  for (const l of local) {
+    if (remoteIds.has(l.id)) continue;
+    if (gone(l)) byId.delete(l.id); // deleted on another device
+    else toPush.push(l);
+  }
   return { merged: [...byId.values()], toPush };
 }

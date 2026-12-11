@@ -736,3 +736,21 @@ test("cloud sync: blank number boxes are sent as empty, never as \"\"", async ()
     for (const c of numeric[t.table] || []) if (c in row) assert.ok(row[c] === null || typeof row[c] === "number", `${t.table}.${c} sent ${JSON.stringify(row[c])}`);
   }
 });
+
+// Deleting on one device must delete on the others, not get uploaded again from them
+test("cloud sync: deletes reach every device; newer edits and same-moment times are handled", async () => {
+  const { mergeById } = await import("../src/lib/supabase.js");
+  const local = [
+    { id: "a", updatedAt: "2026-12-11T06:00:00.000Z" },   // deleted on the phone after this → goes
+    { id: "b", updatedAt: "2026-12-11T08:00:00.000Z" },   // changed here after the delete → stays, re-sent
+    { id: "c", updatedAt: "2026-12-11T06:00:00.000Z" },   // new here, never deleted → sent
+    { id: "d", updatedAt: "2026-12-11T06:42:25.123Z" },   // same moment as the cloud copy → nothing to do
+  ];
+  const remote = [{ id: "d", updatedAt: "2026-12-11T06:42:25.123+00:00" }];
+  const deleted = new Map([["a", "2026-12-11T07:00:00+00:00"], ["b", "2026-12-11T07:00:00+00:00"]]);
+  const { merged, toPush } = mergeById(local, remote, deleted);
+  assert.deepEqual(merged.map(x => x.id).sort(), ["b", "c", "d"]);
+  assert.deepEqual(toPush.map(x => x.id).sort(), ["b", "c"]);
+  // without a deletions list it behaves as before (everything local is kept)
+  assert.equal(mergeById(local, remote).merged.length, 4);
+});
