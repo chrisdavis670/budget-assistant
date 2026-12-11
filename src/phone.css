@@ -1,0 +1,72 @@
+/* Phone layout. The screens are built with inline styles for the PC window;
+   on a narrow screen these rules stack them so nothing runs off the side. */
+
+html { -webkit-text-size-adjust: 100%; }
+body { overscroll-behavior-y: none; }
+
+@media (max-width: 700px) {
+  main.app-main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)) !important; overflow-x: clip; }
+  main.app-main > *, main.app-main [style*="border-radius: 12px"] { max-width: 100%; min-width: 0; }
+  /* Long one-line text wraps instead of widening the page */
+  main.app-main [style*="white-space: nowrap"]:not(button):not(.tx-date):not(.tx-acct):not(.cal-chip) { white-space: normal !important; }
+
+  /* Side-by-side layouts and forms become one column */
+  [style*="grid-template-columns"]:not(.keep-cols):not(.stat-grid):not(.row-grid):not(.budget-grid) { grid-template-columns: 1fr !important; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .stat-grid > * { min-width: 0; }
+  .stat-grid [style*="font-size: 24px"] { font-size: 20px !important; }
+
+  /* List rows: name on its own line, the details wrap underneath */
+  .row-grid { display: flex !important; flex-wrap: wrap; gap: 4px 12px !important; padding-top: 8px !important; padding-bottom: 8px !important; border-bottom: 1px solid #1e2535; }
+  .row-grid > :first-child { flex: 1 1 100%; }
+  .row-grid.num-first > :first-child { flex: 0 0 22px; }
+  .row-grid.num-first > :nth-child(2) { flex: 1 1 calc(100% - 40px); }
+
+  /* Toolbars wrap instead of running off the screen */
+  [style*="display: flex"]:not(.no-wrap) { flex-wrap: wrap; }
+
+  /* iPhone zooms into any text box smaller than 16px: stop that */
+  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
+
+  /* Pop-ups fill the screen */
+  .modal-back { padding: 0 !important; align-items: stretch !important; }
+  .modal-box { width: 100% !important; max-height: none !important; height: 100% !important; border-radius: 0 !important; border: none !important; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+
+  /* Wide tables scroll sideways inside their card */
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: calc(100vw - 26px); }
+  .table-wrap table { min-width: 640px; }
+  [style*="grid-template-columns"] > * { min-width: 0; }
+
+  /* Transactions: one card per transaction */
+  .tx-table thead { display: none; }
+  .tx-table tr { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-areas: "chk desc amt" "chk date acct" "chk cat cat"; gap: 2px 8px; padding: 10px 12px; border-bottom: 1px solid #1e2535; }
+  .tx-table td { border: none !important; padding: 0 !important; }
+  .tx-table .tx-chk { grid-area: chk; padding-top: 2px !important; }
+  .tx-table .tx-desc { grid-area: desc; font-weight: 600; }
+  .tx-table .tx-amt { grid-area: amt; }
+  .tx-table .tx-date { grid-area: date; font-size: 12px; }
+  .tx-table .tx-acct { grid-area: acct; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .tx-table .tx-cat { grid-area: cat; padding-top: 4px !important; }
+  .tx-table .tx-cat select { width: 100% !important; }
+  .tx-scroll { max-height: none !important; }
+
+  /* Budgets: name + amount, bar underneath, spent and average below that */
+  .budget-grid { grid-template-columns: minmax(0, 1fr) 120px !important; gap: 6px 10px !important; }
+  .budget-grid > :nth-child(-n+5) { display: none; }
+  .budget-grid > :nth-child(5n+3) { grid-column: 1 / -1; }
+  .budget-grid > :nth-child(5n+4) { text-align: left !important; font-size: 12px; }
+  .budget-grid > :nth-child(5n+4)::before { content: "Spent "; color: #64748b; font-family: system-ui; }
+  .budget-grid > :nth-child(5n+5) { font-size: 12px; padding-bottom: 10px; }
+  .budget-grid > :nth-child(5n+5)::before { content: "3-mo avg "; font-family: system-ui; }
+
+  /* Calendar: smaller day boxes, events shown as colored bars */
+  .cal-grid > :nth-child(n+8) { min-height: 58px !important; padding: 3px !important; font-size: 10px !important; }
+  .cal-chip { font-size: 0 !important; height: 5px; padding: 0 !important; border-left-width: 0 !important; background: var(--c) !important; border-radius: 3px !important; }
+  .cal-more { font-size: 9px !important; }
+}
+
+/* Bottom tab bar (phone only) */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; justify-content: space-around; background: #10141cf2; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid #1e2535; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+.tabbar button { flex: 1; background: none; border: none; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; color: #64748b; padding: 4px 0; font-family: inherit; -webkit-tap-highlight-color: transparent; }
+.tabbar button.on { color: #00e5a0; }
+.tabbar svg { width: 22px; height: 22px; }

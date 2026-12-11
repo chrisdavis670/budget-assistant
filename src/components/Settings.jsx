@@ -1,0 +1,457 @@
+import { useState } from "react";
+import { C, MONO, Card, Button, Field, inputStyle, ask, tell } from "./ui.jsx";
+import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
+import * as cloud from "../lib/supabase.js";
+import { IS_ELECTRON, saveTextFile, openTextFile } from "../lib/store.js";
+import { categoryList, categoryColor, CATEGORY_KINDS } from "../lib/categorize.js";
+import { BANKS, splitAccount, joinAccount } from "../lib/accounts.js";
+import { NewCategory } from "./Transactions.jsx";
+import { mirroredDuplicates } from "../lib/cleanup.js";
+import * as gcal from "../lib/google.js";
+import serverCode from "../../supabase/functions/budget/index.ts?raw";
+import { IS_ELECTRON as DESKTOP } from "../lib/store.js";
+
+export default function Settings({ settings, saveSettings, data, actions, syncStatus, syncNow, google, phone }) {
+  const [local, setLocal] = useState(settings);
+  const [email, setEmail] = useState(settings.supabaseEmail || "");
+  const [password, setPassword] = useState("");
+  const [authMsg, setAuthMsg] = useState("");
+  const [newCat, setNewCat] = useState(false);
+  const set = (k, v) => setLocal(s => ({ ...s, [k]: v }));
+  const dirty = ["anthropicKey", "model", "lightModel", "aiMonthlyLimit", "supabaseUrl", "supabaseAnonKey"].some(k => String(local[k] ?? "") !== String(settings[k] ?? ""));
+
+  const auth = async mode => {
+    setAuthMsg("");
+    try {
+      if (dirty) await saveSettings(local);
+      if (mode === "in") { await cloud.signIn(email, password); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
+      else {
+        const r = await cloud.signUp(email, password);
+        setAuthMsg(r.confirmed ? "Account created and signed in." : "Account created. Check your email to confirm it, then sign in here.");
+        if (r.confirmed) await syncNow();
+      }
+      setPassword("");
+    } catch (e) { setAuthMsg(e.message); }
+  };
+
+  const backup = () => saveTextFile(`budget-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2));
+  const restore = async () => {
+    const text = await openTextFile();
+    if (!text) return;
+    try {
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed.transactions)) throw new Error("That isn't a Budget Assistant backup.");
+      if (await ask(`Replace your current data with this backup (${parsed.transactions.length} transactions)?`, { ok: "Replace", danger: true })) actions.replaceAll(parsed);
+    } catch (e) { tell(e.message); }
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 16, maxWidth: 760 }}>
+      <Card title="Claude (reads PDFs & receipts, AI suggestions)">
+        <div style={{ display: "grid", gap: 12 }}>
+          <Field label="Claude API key" hint="From console.anthropic.com → API Keys. Stored only on this computer.">
+            <input type="password" style={inputStyle} value={local.anthropicKey} onChange={e => set("anthropicKey", e.target.value)} placeholder="sk-ant-…" />
+          </Field>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <Field label="Model for reading statements" hint={`Blank = ${DEFAULT_MODEL}. Accuracy matters most here.`}>
+              <input style={inputStyle} value={local.model} onChange={e => set("model", e.target.value)} placeholder={DEFAULT_MODEL} />
+            </Field>
+            <Field label="Model for small jobs" hint={`Categorizing and the coach. Blank = ${LIGHT_MODEL}, which is cheaper and plenty for these.`}>
+              <input style={inputStyle} value={local.lightModel} onChange={e => set("lightModel", e.target.value)} placeholder={LIGHT_MODEL} />
+            </Field>
+          </div>
+          <Field label="Monthly AI request limit" hint="The app stops making AI requests after this many in a calendar month. 0 = no limit.">
+            <input type="number" min="0" step="5" style={{ ...inputStyle, width: 140 }} value={local.aiMonthlyLimit ?? DEFAULT_MONTHLY_LIMIT}
+              onChange={e => set("aiMonthlyLimit", Math.max(0, parseInt(e.target.value || "0", 10)))} />
+          </Field>
+          <UsageLine usage={usageThisMonth(settings.aiUsage)} limit={Number(settings.aiMonthlyLimit ?? DEFAULT_MONTHLY_LIMIT)} />
+          {dirty && <div><Button kind="primary" onClick={() => saveSettings(local)}>Save</Button></div>}
+          <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>
+            Ways this app avoids paying twice: PDFs only go to Claude after you click "Read with Claude", and a file it has read before is reused for free.
+            The AI coach's answer is saved and only refreshes when your numbers change. AI-categorize sends store names only, all in one request, and never re-sends a store.
+            CSV imports, reports, budgets and the debt planner never use AI.
+          </div>
+        </div>
+      </Card>
+
+      {google && <GoogleCard settings={settings} google={google} />}
+
+      <Card title="Cloud sync (Supabase)" right={<span style={{ fontSize: 12, color: syncStatus.error ? C.loss : C.muted }}>{syncStatus.text}</span>}>
+        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 14 }}>
+          Your data always stays on this computer. Turning on sync also keeps a copy in your own Supabase project,
+          which is what lets Claude on your iPhone and Apple Watch see it later.
+          Use a <b style={{ color: C.text }}>new</b> Supabase project (not the Trading Journal one). In it: <b style={{ color: C.text }}>SQL Editor</b> → paste and run <code>supabase/schema.sql</code>;
+          <b style={{ color: C.text }}> Authentication → Sign In / Providers → Email</b> → turn off "Confirm email" (so Create account works right away).
+        </div>
+        <div style={{ display: "grid", gap: 12 }}>
+          <Field label="Project URL" hint="Supabase → Project Settings → Data API (or API) → Project URL, like https://abcd1234.supabase.co">
+            <input style={inputStyle} value={local.supabaseUrl} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={e => set("supabaseUrl", e.target.value)}
+              onBlur={e => { const v = cloud.projectUrl(e.target.value); if (v !== e.target.value) set("supabaseUrl", v); }}
+              placeholder="https://xxxx.supabase.co (or just the xxxx part)" />
+          </Field>
+          <Field label="Publishable key (or anon key)" hint="Project Settings → API Keys → the Publishable key (sb_publishable_…), or the legacy 'anon public' key. Never the secret / service_role key.">
+            <input style={{ ...inputStyle, fontFamily: MONO }} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={local.supabaseAnonKey} onChange={e => set("supabaseAnonKey", e.target.value)} />
+          </Field>
+          {dirty && <div><Button kind="primary" onClick={() => saveSettings(local)}>Save</Button></div>}
+
+          <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 14 }}>
+            {cloud.isSignedIn() ? (
+              <div style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13 }}>
+                <span style={{ flex: 1 }}>Signed in as <b>{cloud.signedInEmail()}</b></span>
+                <Button onClick={syncNow}>Sync now</Button>
+                <Button kind="ghost" onClick={() => { cloud.signOut(); setAuthMsg("Signed out. Data stays on this computer."); }}>Sign out</Button>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto auto", gap: 10, alignItems: "end" }}>
+                <Field label="Email"><input style={inputStyle} value={email} onChange={e => setEmail(e.target.value)} /></Field>
+                <Field label="Password"><input type="password" style={inputStyle} value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === "Enter" && auth("in")} /></Field>
+                <Button kind="primary" disabled={!email || !password || !local.supabaseUrl || !local.supabaseAnonKey} onClick={() => auth("in")}>Sign in</Button>
+                <Button disabled={!email || password.length < 6 || !local.supabaseUrl || !local.supabaseAnonKey} onClick={() => auth("up")}>Create account</Button>
+              </div>
+            )}
+            {authMsg && <div style={{ fontSize: 12, marginTop: 10, color: C.muted }}>{authMsg}</div>}
+            {syncStatus.error && syncStatus.detail && (
+              <div style={{ fontSize: 12, marginTop: 10, color: C.loss, background: C.lossDim, borderRadius: 8, padding: "10px 12px", whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text" }}>
+                {syncStatus.detail}
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      {phone && <PhoneCard settings={settings} phone={phone} />}
+      <Accounts data={data} actions={actions} />
+      <RecentImports data={data} actions={actions} />
+
+      <Card title="Your categories" right={<Button small onClick={() => setNewCat(true)}>+ New category</Button>}>
+        {(data.categories || []).length === 0 ? (
+          <div style={{ fontSize: 13, color: C.muted }}>No custom categories yet. Add one here, or pick "+ New category…" from any transaction's category list.</div>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {[...data.categories].sort((a, b) => a.name.localeCompare(b.name)).map(c => {
+              const used = data.transactions.filter(t => t.category === c.name).length;
+              return (
+                <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+                  <span style={{ color: categoryColor(c.name) }}>●</span>
+                  <span style={{ flex: 1 }}>{c.name} <span style={{ color: C.muted }}>· {used} transaction{used === 1 ? "" : "s"}</span></span>
+                  <select value={c.kind || "spending"} onChange={e => actions.setCategoryKind(c.id, e.target.value)} style={{ ...inputStyle, width: 170, padding: "4px 8px" }} title="How this category counts in your totals">
+                    {CATEGORY_KINDS.map(([v, l]) => <option key={v} value={v}>Counts as {l.toLowerCase()}</option>)}
+                  </select>
+                  <Button small kind="ghost" onClick={async () => {
+                    if (await ask(`Delete "${c.name}"?${used ? ` Its ${used} transaction${used === 1 ? "" : "s"} will go back to Uncategorized.` : ""}`, { ok: "Delete", danger: true })) actions.deleteCategory(c.id);
+                  }}>Delete</Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+      {newCat && <NewCategory existing={categoryList(data.categories)} onClose={() => setNewCat(false)} onSave={(n, k) => { actions.addCategory(n, k); setNewCat(false); }} />}
+
+      <Card title="Your data">
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <Button onClick={backup}>Export backup</Button>
+          <Button onClick={restore}>Restore from backup</Button>
+          {IS_ELECTRON && <Button onClick={() => window.electronAPI.openDataFolder()}>Open data folder</Button>}
+          <div style={{ flex: 1 }} />
+          <Button kind="danger" onClick={async () => {
+            if (await ask("Delete ALL transactions, budgets and debts from this computer (and the cloud, if signed in)? This can't be undone. Export a backup first if unsure.", { ok: "Delete everything", danger: true })) actions.clearAll();
+          }}>Delete all data</Button>
+        </div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 10 }}>
+          {data.transactions.length} transactions · {data.budgets.length} budgets · {data.debts.length} debts · {data.rules.length} learned category rules
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// Rename an account everywhere (e.g. "chase" → "Chase Checking ...1234")
+function Accounts({ data, actions }) {
+  const counts = {};
+  for (const t of data.transactions) if (t.account) counts[t.account] = (counts[t.account] || 0) + 1;
+  const accounts = Object.keys(counts).sort();
+  const [editing, setEditing] = useState(null); // { from, bank, nickname }
+  if (accounts.length === 0) return null;
+  const to = editing ? joinAccount(editing.bank, editing.nickname) : "";
+  const merging = editing && to !== editing.from && accounts.includes(to);
+  const mirrored = mirroredDuplicates(data.transactions);
+  const fixMirrored = async a => {
+    const ids = mirrored[a];
+    if (await ask(`"${a}" has ${ids.length} transaction${ids.length === 1 ? "" : "s"} listed twice: once as money in and once as money out (from importing the file before and after "flip signs"). Remove the older copy of each?`, { ok: `Remove ${ids.length}`, danger: true })) actions.deleteTransactions(ids);
+  };
+  const deleteAccount = async a => {
+    if (await ask(`Delete all ${counts[a]} transactions in "${a}"? Debts and budgets stay. You can import the file again afterwards.`, { ok: "Delete", danger: true }))
+      actions.deleteTransactions(data.transactions.filter(t => t.account === a).map(t => t.id));
+  };
+  return (
+    <Card title="Your accounts">
+      <div style={{ display: "grid", gap: 8 }}>
+        {accounts.map(a => editing?.from === a ? (
+          <div key={a} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <select style={{ ...inputStyle, width: 170 }} value={BANKS.includes(editing.bank) ? editing.bank : "__other__"}
+              onChange={e => setEditing({ ...editing, bank: e.target.value === "__other__" ? "" : e.target.value })}>
+              {[...BANKS].sort().map(b => <option key={b}>{b}</option>)}
+              <option value="__other__">Other…</option>
+            </select>
+            {!BANKS.includes(editing.bank) && <input style={{ ...inputStyle, width: 150 }} placeholder="Bank name" value={editing.bank} onChange={e => setEditing({ ...editing, bank: e.target.value })} />}
+            <input style={{ ...inputStyle, width: 200 }} placeholder="e.g. Checking ...1234" value={editing.nickname} onChange={e => setEditing({ ...editing, nickname: e.target.value })} />
+            <Button small kind="primary" disabled={!to} onClick={async () => {
+              if (to !== a && (!merging || await ask(`"${to}" already exists. Combine "${a}" into it?`, { ok: "Combine" }))) actions.renameAccount(a, to);
+              setEditing(null);
+            }}>{merging ? "Combine" : "Save"}</Button>
+            <Button small kind="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+          </div>
+        ) : (
+          <div key={a} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+            <span style={{ flex: 1 }}>{a} <span style={{ color: C.muted }}>· {counts[a]} transactions</span></span>
+            {mirrored[a] && <Button small onClick={() => fixMirrored(a)}>Fix {mirrored[a].length} doubled</Button>}
+            <Button small kind="ghost" onClick={() => setEditing({ from: a, ...splitAccount(a) })}>Rename</Button>
+            <Button small kind="ghost" onClick={() => deleteAccount(a)}>Delete</Button>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+// Undo a whole import (only imports made from version 0.2.6 on are remembered)
+function RecentImports({ data, actions }) {
+  const live = new Map();
+  for (const t of data.transactions) if (t.importId) live.set(t.importId, (live.get(t.importId) || 0) + 1);
+  const list = (data.imports || []).filter(i => live.has(i.id));
+  if (list.length === 0) return null;
+  const undo = async imp => {
+    const n = live.get(imp.id);
+    if (await ask(`Undo this import? This removes the ${n} transaction${n === 1 ? "" : "s"} it added. Corrections it made to earlier transactions and debt details stay.`, { ok: "Undo import", danger: true }))
+      actions.deleteTransactions(data.transactions.filter(t => t.importId === imp.id).map(t => t.id));
+  };
+  return (
+    <Card title="Recent imports">
+      <div style={{ display: "grid", gap: 8 }}>
+        {list.map(imp => (
+          <div key={imp.id} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+            <span style={{ flex: 1 }}>
+              {new Date(imp.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+              {" · "}{(imp.files || []).map(f => f.account || f.file).filter((x, i, arr) => arr.indexOf(x) === i).join(", ")}
+              <span style={{ color: C.muted }}> · {live.get(imp.id)} transactions</span>
+            </span>
+            <Button small kind="ghost" onClick={() => undo(imp)}>Undo</Button>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function UsageLine({ usage, limit }) {
+  const pct = limit > 0 ? Math.min(100, (usage.calls / limit) * 100) : 0;
+  return (
+    <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "10px 12px", fontSize: 13 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: limit > 0 ? 6 : 0 }}>
+        <span>This month: <b>{usage.calls}</b>{limit > 0 ? ` of ${limit}` : ""} AI requests</span>
+        <span style={{ color: C.muted, fontSize: 12 }}>{usage.inputTokens.toLocaleString()} tokens in · {usage.outputTokens.toLocaleString()} out</span>
+      </div>
+      {limit > 0 && <div style={{ height: 5, background: C.panel2, borderRadius: 3 }}><div style={{ width: `${pct}%`, height: "100%", borderRadius: 3, background: pct >= 100 ? C.loss : pct >= 80 ? C.yellow : C.accent }} /></div>}
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>For the exact dollar cost, see console.anthropic.com → Usage.</div>
+    </div>
+  );
+}
+
+// Google Calendar: your money dates on your iPhone
+function GoogleCard({ settings, google }) {
+  const [id, setId] = useState(settings.googleClientId || "");
+  const [secret, setSecret] = useState(settings.googleClientSecret || "");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [steps, setSteps] = useState(!settings.googleClientId);
+  const connected = !!settings.googleRefreshToken;
+  const kinds = settings.googleKinds || {};
+  const connect = async () => {
+    setMsg(""); setBusy(true);
+    try {
+      await google.patch({ googleClientId: id.trim(), googleClientSecret: secret.trim() });
+      setMsg("A Google sign-in page opened in your browser. Choose your account and allow access.");
+      const refresh = await gcal.signIn({ ...settings, googleClientId: id.trim(), googleClientSecret: secret.trim() });
+      await google.patch({ googleRefreshToken: refresh });
+      setMsg("Connected. Adding your dates to Google Calendar…");
+      await google.sync();
+      setMsg("");
+    } catch (e) { setMsg(e.message); }
+    setBusy(false);
+  };
+  const disconnect = async () => {
+    if (!await ask("Disconnect Google Calendar? The app will stop updating it.", { ok: "Disconnect" })) return;
+    const removeCal = await ask("Also delete the \"Budget Assistant\" calendar (and its events) from your Google account? Your other calendars aren't touched.", { ok: "Delete it", cancel: "Keep it", danger: true });
+    if (removeCal) { try { await gcal.deleteCalendar(settings); } catch (e) { tell(e.message); } }
+    gcal.forgetToken();
+    await google.patch({ googleRefreshToken: "", googleSynced: {}, googleLastSync: null, ...(removeCal ? { googleCalendarId: "" } : {}) });
+  };
+  const KIND_LABELS = { due: "Due dates (with paid / not paid)", closing: "Card statement closing dates", payday: "Paydays", bill: "Recurring bills", reading: "Reading plan (9 AM reminder)" };
+  const st = google.status;
+  if (!DESKTOP) return (
+    <Card title="Google Calendar">
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6 }}>
+        Google Calendar sync runs from the app on your PC. Anything you change here, like checking off a day of reading, reaches your phone's calendar the next time the PC app syncs.
+        The calendar link you add from your Supabase phone server updates on its own, even with the PC off.
+      </div>
+    </Card>
+  );
+  return (
+    <Card title="Google Calendar (shows on your iPhone)" right={connected
+      ? <span style={{ fontSize: 12, color: st.state === "error" ? C.loss : C.accent }}>{st.state === "syncing" || st.state === "error" ? st.text : "Connected"}</span>
+      : <span style={{ fontSize: 12, color: C.muted }}>Not connected</span>}>
+      {!DESKTOP && <div style={{ fontSize: 13, color: C.yellow, marginBottom: 12 }}>Google Calendar sync works in the installed desktop app.</div>}
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 12 }}>
+        Adds a separate <b style={{ color: C.text }}>Budget Assistant</b> calendar to your Google account with your due dates, statement dates, paydays and bills.
+        Due dates turn ✅ when your imported payments show they're paid, and unpaid ones remind you 3 days and 1 day before.
+        The app can only see and change the calendar it creates, not your other calendars.
+      </div>
+      {connected ? (
+        <div style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+            {Object.entries(KIND_LABELS).map(([k, label]) => (
+              <label key={k} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
+                <input type="checkbox" checked={kinds[k] !== false} onChange={e => google.patch({ googleKinds: { ...kinds, [k]: e.target.checked } })} /> {label}
+              </label>
+            ))}
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
+              <input type="checkbox" checked={settings.googleAuto !== false} onChange={e => google.patch({ googleAuto: e.target.checked })} /> Update automatically after imports and changes
+            </label>
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <Button kind="primary" onClick={google.sync} disabled={st.state === "syncing"}>{st.state === "syncing" ? "Syncing…" : "Sync now"}</Button>
+            {st.expired && <Button onClick={connect} disabled={busy}>Reconnect</Button>}
+            <Button kind="ghost" onClick={disconnect}>Disconnect</Button>
+            <span style={{ fontSize: 12, color: st.state === "error" ? C.loss : C.muted }}>
+              {st.state === "ok" ? st.text : settings.googleLastSync ? `Last synced ${new Date(settings.googleLastSync).toLocaleString()}` : ""}
+            </span>
+          </div>
+          <div style={{ fontSize: 12, color: C.muted }}>On your iPhone: Settings → Calendar → Accounts → add your Google account (Calendars on). Then in the Calendar app → Calendars, make sure "Budget Assistant" is ticked.</div>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 12 }}>
+          <Button small kind="ghost" style={{ justifySelf: "start", color: C.accent }} onClick={() => setSteps(!steps)}>{steps ? "Hide" : "Show"} one-time setup steps (about 10 minutes)</Button>
+          {steps && <GoogleSteps />}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <Field label="Client ID" hint="Ends in .apps.googleusercontent.com"><input style={inputStyle} value={id} onChange={e => setId(e.target.value)} placeholder="1234-abc.apps.googleusercontent.com" /></Field>
+            <Field label="Client secret" hint="Starts with GOCSPX-. Stored only on this computer."><input style={inputStyle} type="password" value={secret} onChange={e => setSecret(e.target.value)} placeholder="GOCSPX-…" /></Field>
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <Button kind="primary" onClick={connect} disabled={busy || !id.trim() || !DESKTOP}>{busy ? "Waiting for Google…" : "Connect Google Calendar"}</Button>
+          </div>
+        </div>
+      )}
+      {msg && <div style={{ fontSize: 13, marginTop: 10, color: /fail|declin|error|expired|couldn|didn|timed|invalid|not /i.test(msg) ? C.loss : C.muted }}>{msg}</div>}
+    </Card>
+  );
+}
+
+function GoogleSteps() {
+  const step = { fontSize: 13, lineHeight: 1.6, color: C.text };
+  return (
+    <ol style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 8, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 12px 12px 32px" }}>
+      <li style={step}>Go to <b>console.cloud.google.com</b> and sign in with the Google account whose calendar you use on your iPhone. Create a project (top bar → project picker → <b>New project</b>), name it "Budget Assistant".</li>
+      <li style={step}>Search the top bar for <b>Google Calendar API</b> → open it → <b>Enable</b>.</li>
+      <li style={step}>Go to <b>Google Auth Platform</b> (or APIs &amp; Services → OAuth consent screen) → <b>Get started</b>. App name "Budget Assistant", your email as support and contact email, Audience: <b>External</b>. Save.</li>
+      <li style={step}>Under <b>Audience</b>, leave the status as <b>Testing</b>. In <b>Test users</b> click <b>Add users</b>, enter your own Gmail address and save. (While in Testing, Google asks you to reconnect about once a week. The app shows a <b>Reconnect</b> button when that happens; your calendar stays in place.)</li>
+      <li style={step}>Under <b>Clients</b> → <b>Create client</b> → Application type: <b>Desktop app</b> → name "Budget Assistant" → Create. Copy the <b>Client ID</b> and <b>Client secret</b> into the boxes below.</li>
+      <li style={step}>Click <b>Connect Google Calendar</b>. Your browser opens Google's sign-in. If you see "Google hasn't verified this app", click <b>Advanced</b> → <b>Go to Budget Assistant (unsafe)</b>. It's your own app. Then <b>Continue</b> to allow it to make its own calendar.</li>
+    </ol>
+  );
+}
+
+// ── Phone access: Claude on iPhone / Apple Watch + private calendar link ─────
+const newKey = () => { const b = new Uint8Array(30); crypto.getRandomValues(b); return Array.from(b, x => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 56]).join(""); };
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+  const ok = document.execCommand("copy"); t.remove(); return ok;
+}
+function CopyRow({ label, value, secret, hint }) {
+  const [shown, setShown] = useState(!secret);
+  const [done, setDone] = useState(false);
+  return (
+    <Field label={label} hint={hint}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input readOnly style={{ ...inputStyle, fontFamily: "monospace", fontSize: 12 }} value={shown ? value : "•".repeat(Math.min(32, value.length))} onFocus={e => e.target.select()} />
+        {secret && <Button small kind="ghost" onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"}</Button>}
+        <Button small onClick={async () => { if (await copy(value)) { setDone(true); setTimeout(() => setDone(false), 1500); } }}>{done ? "Copied ✓" : "Copy"}</Button>
+      </div>
+    </Field>
+  );
+}
+function PhoneCard({ settings, phone }) {
+  const base = cloud.projectUrl(settings.supabaseUrl);
+  const signedIn = !!settings.supabaseRefreshToken;
+  const hasKeys = !!(settings.phoneAccessKey && settings.phoneCalendarKey);
+  const [check, setCheck] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState(!hasKeys);
+  const mcpUrl = `${base}/functions/v1/budget/mcp`;
+  const calUrl = `${base.replace(/^https?:/, "webcal:")}/functions/v1/budget/calendar/${settings.phoneCalendarKey}.ics`;
+  const makeKeys = async () => {
+    if (hasKeys && !await ask("Make new keys? The old connector key and calendar link stop working. You'd update the key in Claude and re-add the calendar on your iPhone.", { ok: "Make new keys", danger: true })) return;
+    await phone.patch({ phoneAccessKey: newKey(), phoneCalendarKey: newKey() });
+    setTimeout(() => phone.push(), 50);
+  };
+  const runCheck = async () => {
+    setCheck({ state: "checking" });
+    try {
+      const r = await fetch(`${base}/functions/v1/budget/health`);
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) {
+        const cal = await fetch(calUrl.replace(/^webcal:/, "https:"));
+        setCheck(cal.ok ? { state: "ok", text: `Server is running (v${j.version}) and your calendar link works.` }
+          : { state: "warn", text: `Server is running, but it doesn't know your keys yet (${cal.status}). Click "Send keys again", wait a few seconds and check again.` });
+      } else if (r.status === 401) setCheck({ state: "bad", text: "Supabase blocked it: turn OFF \"Verify JWT\" (JWT verification) on the budget function (step 3)." });
+      else if (r.status === 404) setCheck({ state: "bad", text: "No function named \"budget\" found. Do step 2, and make sure the name is exactly budget." });
+      else setCheck({ state: "bad", text: `Server answered ${r.status}. ${j.error || j.message || ""}` });
+    } catch (e) { setCheck({ state: "bad", text: `Couldn't reach it: ${e.message}` }); }
+  };
+  const step = { fontSize: 13, lineHeight: 1.6 };
+  return (
+    <Card title="Phone access (Claude on iPhone & Apple Watch, calendar link)" right={<span style={{ fontSize: 12, color: hasKeys ? C.accent : C.muted }}>{hasKeys ? "Keys made" : "Not set up"}</span>}>
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 12 }}>
+        A small read-only server in <b style={{ color: C.text }}>your own Supabase project</b> lets Claude answer things like "what's due this week?" or "how much did I spend on dining?",
+        and gives your iPhone a private calendar link that updates on its own (no weekly Google sign-in). It reads the copy that Cloud sync keeps, so import as usual and it stays current, even when this PC is off.
+      </div>
+      {!signedIn ? (
+        <div style={{ fontSize: 13, color: C.yellow }}>Set up <b>Cloud sync (Supabase)</b> below first and sign in. Then come back here.</div>
+      ) : (
+        <div style={{ display: "grid", gap: 12 }}>
+          {!hasKeys && <Button kind="primary" style={{ justifySelf: "start" }} onClick={makeKeys}>Create my phone keys</Button>}
+          {phone.status.state === "error" && <div style={{ fontSize: 13, color: C.loss }}>{phone.status.text}</div>}
+          <Button small kind="ghost" style={{ justifySelf: "start", color: C.accent }} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} setup steps</Button>
+          {open && (
+            <ol style={{ margin: 0, display: "grid", gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 12px 12px 32px" }}>
+              <li style={step}>In Supabase → <b>SQL Editor</b>, run the latest <code>supabase/schema.sql</code> again (it adds the table for these keys; safe to re-run).</li>
+              <li style={step}>
+                In Supabase → <b>Edge Functions</b> → <b>Deploy a new function</b> → <b>Via Editor</b>. Name it exactly <b>budget</b>. Delete the sample code, paste the server code, and click <b>Deploy</b>.
+                <div style={{ marginTop: 6 }}><Button small onClick={async () => { if (await copy(serverCode)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }}>{copied ? "Copied ✓" : "Copy server code"}</Button>
+                  <span style={{ fontSize: 11, color: C.muted, marginLeft: 8 }}>{Math.round(serverCode.length / 1024)} KB, already built from this app's own math</span></div>
+              </li>
+              <li style={step}>Open the <b>budget</b> function → <b>Details</b> (settings) → turn <b>off</b> "Verify JWT" / "Enforce JWT verification" → Save. (The server checks your own key instead.)</li>
+              <li style={step}>Back here, click <b>Check server</b>. It should say it's running and your calendar link works.</li>
+              <li style={step}><b>Claude:</b> on claude.ai (computer is easiest) → <b>Customize → Connectors</b> → <b>+ Add</b> → <b>Add custom connector</b>. Paste the <b>Connector URL</b> → Continue. For sign-in choose <b>API key</b>, paste the <b>Connector key</b>, "Send as" <b>Authorization: Bearer</b> → <b>Add</b>. It then works in the Claude app on your iPhone (and Apple Watch, where Claude is available).</li>
+              <li style={step}><b>iPhone calendar:</b> Settings → Apps → Calendar → Calendar Accounts → Add Account → <b>Other</b> → <b>Add Subscribed Calendar</b> → paste the <b>Calendar link</b> → Next → Save. If you also use Google Calendar sync, disconnect it there so events don't show twice.</li>
+            </ol>
+          )}
+          {hasKeys && (
+            <>
+              <CopyRow label="Connector URL (for Claude)" value={mcpUrl} />
+              <CopyRow label="Connector key (Claude → API key, Authorization: Bearer)" value={settings.phoneAccessKey} secret hint="Anyone with this key can read your budget through Claude. Keep it private." />
+              <CopyRow label="Calendar link (iPhone → Add Subscribed Calendar)" value={calUrl} secret hint="Private link: anyone with it can see your due dates and paydays. Uses the same items and Hide paid as your Calendar settings." />
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <Button kind="primary" onClick={runCheck} disabled={check?.state === "checking"}>{check?.state === "checking" ? "Checking…" : "Check server"}</Button>
+                <Button onClick={phone.push}>Send keys again</Button>
+                <Button kind="ghost" onClick={makeKeys}>Make new keys</Button>
+                {check && check.state !== "checking" && <span style={{ fontSize: 13, color: check.state === "ok" ? C.accent : check.state === "warn" ? C.yellow : C.loss }}>{check.text}</span>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}

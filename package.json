@@ -1,0 +1,60 @@
+{
+  "name": "budget-assistant",
+  "version": "0.8.3",
+  "description": "Personal budgeting, spending reports and debt payoff planner",
+  "main": "main.js",
+  "scripts": {
+    "dev": "concurrently \"npm run vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "vite": "vite",
+    "build": "vite build",
+    "test": "node --test tests/*.test.mjs",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "build:phone": "esbuild server/phone.js --bundle --format=esm --platform=neutral --target=es2022 --banner:js=\"// @ts-nocheck\n// Budget Assistant phone server. Paste this whole file into Supabase \u2192 Edge Functions \u2192 budget. Built from server/phone.js; don't edit here.\" --outfile=supabase/functions/budget/index.ts"
+  },
+  "dependencies": {
+    "recharts": "^2.12.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "concurrently": "^9.0.1",
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^5.4.1",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.chris.budgetassistant",
+    "productName": "Budget Assistant",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "main.js",
+      "preload.js",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.png",
+      "signAndEditExecutable": false
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "author": "Chris"
+}

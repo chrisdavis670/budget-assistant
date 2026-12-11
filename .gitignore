@@ -1,0 +1,16 @@
+node_modules/
+dist/
+release/
+.env
+# Never publish personal files
+*.csv
+*.pdf
+*.ofx
+*.qfx
+*.xlsx
+*.xls
+.env*
+*.pem
+*.key
+budget_data*.json
+budget_settings*.json
