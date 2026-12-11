@@ -3,6 +3,7 @@ import { C, MONO, Card, Button, Field, Modal, ProgressBar, inputStyle, ask, tell
 import * as R from "../lib/reading.js";
 import { searchBooks, findCover } from "../lib/books.js";
 import { newId } from "../lib/store.js";
+import { logError } from "../lib/errors.js";
 
 const todayIso = () => R.iso(new Date());
 const fmt = s => R.parse(s).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -547,7 +548,7 @@ function BookLookup({ initial, onPick }) {
   const go = async () => {
     if (q.trim().length < 2) return;
     setBusy(true); setErr("");
-    try { setResults(await searchBooks(q)); } catch (e) { setErr(e.message); setResults(null); }
+    try { setResults(await searchBooks(q)); } catch (e) { logError("Book lookup", e); setErr(e.message); setResults(null); }
     setBusy(false);
   };
   return (

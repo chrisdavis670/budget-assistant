@@ -1,0 +1,43 @@
+# Supabase pauses free projects after about a week without database activity.
+# This runs once a day on GitHub (free) and asks your project for a single "1"
+# (public.keep_alive in schema.sql), which counts as activity. It can't read your data.
+#
+# One-time setup on GitHub: Settings → Secrets and variables → Actions → New repository secret
+#   SUPABASE_URL              e.g. https://xxxx.supabase.co
+#   SUPABASE_PUBLISHABLE_KEY  the Publishable key (sb_publishable_…)
+# Until both are added, this job just skips.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "17 11 * * *" # every day, 6:17 AM Eastern
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Supabase for a "1"
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::notice::Add the SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY secrets to turn this on."
+            exit 0
+          fi
+          URL="${URL%/}"
+          code=$(curl -s -o /tmp/out -w "%{http_code}" -X POST "$URL/rest/v1/rpc/keep_alive" \
+            -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+          echo "Supabase answered HTTP $code: $(cat /tmp/out)"
+          if [ "$code" = "540" ]; then
+            echo "::error::Your Supabase project is already paused. Open the Supabase dashboard and click Resume project."
+            exit 1
+          fi
+          if [ "$code" != "200" ]; then
+            echo "::error::Supabase didn't answer as expected (HTTP $code). If it says keep_alive is missing, run the latest schema.sql in Supabase's SQL Editor."
+            exit 1
+          fi

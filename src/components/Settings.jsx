@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION } from "./ui.jsx";
 import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
 import * as cloud from "../lib/supabase.js";
@@ -10,6 +10,7 @@ import { mirroredDuplicates } from "../lib/cleanup.js";
 import * as gcal from "../lib/google.js";
 import serverCode from "../../supabase/functions/budget/index.ts?raw";
 import { IS_ELECTRON as DESKTOP } from "../lib/store.js";
+import { logError, readErrors, clearErrors, openProblems } from "../lib/errors.js";
 
 export default function Settings({ settings, saveSettings, data, actions, syncStatus, syncNow, google, phone }) {
   const [local, setLocal] = useState(settings);
@@ -31,7 +32,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
         if (r.confirmed) await syncNow();
       }
       setPassword("");
-    } catch (e) { setAuthMsg(e.message); }
+    } catch (e) { logError("Sign in", e); setAuthMsg(e.message); }
   };
 
   const backup = () => saveTextFile(`budget-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2));
@@ -45,7 +46,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
     } catch (e) { tell(e.message); }
   };
 
-  const SECTIONS = ["claude", "sync", "phone", "accounts", "imports", "categories", "data", "google"];
+  const SECTIONS = ["problems", "claude", "sync", "phone", "accounts", "imports", "categories", "data", "google"];
   const [fold, setFold] = useState(0); // bumping it redraws the sections after Open all / Close all
   const setAll = open => { try { SECTIONS.forEach(k => localStorage.setItem(`ba_open_${k}`, open ? "1" : "0")); } catch {} setFold(f => f + 1); };
 
@@ -56,6 +57,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
         <Button small kind="ghost" onClick={() => setAll(true)}>Open all</Button>
         <Button small kind="ghost" onClick={() => setAll(false)}>Close all</Button>
       </div>
+      <ProblemsCard />
       <Card collapse="claude" title="Claude (reads PDFs & receipts, AI suggestions)">
         <div style={{ display: "grid", gap: 12 }}>
           <Field label="Claude API key" hint="From console.anthropic.com → API Keys. Stored only on this computer.">
@@ -416,7 +418,7 @@ function PhoneCard({ settings, phone }) {
       } else if (r.status === 401) setCheck({ state: "bad", text: "Supabase blocked it: turn OFF \"Verify JWT\" (JWT verification) on the budget function (step 3)." });
       else if (r.status === 404) setCheck({ state: "bad", text: "No function named \"budget\" found. Do step 2, and make sure the name is exactly budget." });
       else setCheck({ state: "bad", text: `Server answered ${r.status}. ${j.error || j.message || ""}` });
-    } catch (e) { setCheck({ state: "bad", text: `Couldn't reach it: ${e.message}` }); }
+    } catch (e) { logError("Phone access", e); setCheck({ state: "bad", text: `Couldn't reach it: ${e.message}` }); }
   };
   const step = { fontSize: 13, lineHeight: 1.6 };
   return (
@@ -459,6 +461,59 @@ function PhoneCard({ settings, phone }) {
               </div>
             </>
           )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+
+// ── Problems & fixes: what went wrong, in plain words, and how to fix it ─────
+function ProblemsCard() {
+  const [list, setList] = useState(readErrors());
+  const [shown, setShown] = useState(null); // id whose details are open
+  const [copied, setCopied] = useState(null);
+  useEffect(() => {
+    const on = () => setList(readErrors());
+    window.addEventListener("ba-errors", on);
+    return () => window.removeEventListener("ba-errors", on);
+  }, []);
+  const open = list.filter(e => !e.resolved).length;
+  const when = iso => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const copy = async e => {
+    const text = `Budget Assistant ${APP_VERSION} (${IS_ELECTRON ? "desktop" : "phone/web"})\n${e.area} · ${when(e.at)}${e.count > 1 ? ` · ${e.count} times` : ""}\n${e.title}\n\n${e.details}`;
+    try { await navigator.clipboard.writeText(text); setCopied(e.id); setTimeout(() => setCopied(null), 2000); } catch { setShown(e.id); }
+  };
+  return (
+    <Card collapse="problems" title="Problems & fixes" right={open
+      ? <span style={{ fontSize: 12, fontWeight: 700, color: C.loss }}>{open} to fix</span>
+      : <span style={{ fontSize: 12, color: C.muted }}>{list.length ? "All fixed" : "None"}</span>}>
+      {!list.length ? <div style={{ fontSize: 13, color: C.muted }}>No problems so far. If something ever goes wrong (sync, sign-in, Claude, book lookup…), it shows up here with what it means and how to fix it.</div> : (
+        <div style={{ display: "grid", gap: 10 }}>
+          {list.map(e => (
+            <div key={e.id} style={{ border: `1px solid ${e.resolved ? C.border : C.loss + "66"}`, borderRadius: 10, padding: "10px 12px", background: e.resolved ? "transparent" : C.lossDim }}>
+              <div className="no-wrap" style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                <b style={{ fontSize: 14, flex: 1, minWidth: 0, color: e.resolved ? C.muted : C.text }}>{e.title}</b>
+                <span style={{ fontSize: 11, fontWeight: 700, color: e.resolved ? C.accent : C.loss, flexShrink: 0 }}>{e.resolved ? "✓ Fixed" : "Open"}</span>
+              </div>
+              <div style={{ fontSize: 11, color: C.muted, margin: "2px 0 8px" }}>{e.area} · {when(e.lastAt || e.at)}{e.count > 1 ? ` · happened ${e.count} times since ${when(e.at)}` : ""}</div>
+              {!e.resolved && (
+                <ol style={{ margin: "0 0 8px", paddingLeft: 20, fontSize: 13, lineHeight: 1.5 }}>
+                  {e.fix.map((f, i) => <li key={i}>{f}</li>)}
+                </ol>
+              )}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {!e.resolved && e.link && <a href={e.link.url} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}><Button small kind="primary">{e.link.label} ↗</Button></a>}
+                <Button small kind="ghost" onClick={() => setShown(shown === e.id ? null : e.id)}>{shown === e.id ? "Hide details" : "Details"}</Button>
+                <Button small kind="ghost" onClick={() => copy(e)}>{copied === e.id ? "Copied ✓" : "Copy details"}</Button>
+              </div>
+              {shown === e.id && <pre style={{ fontSize: 11, fontFamily: MONO, whiteSpace: "pre-wrap", wordBreak: "break-word", background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 10, marginTop: 8, userSelect: "text" }}>{e.details}</pre>}
+            </div>
+          ))}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: C.muted }}>
+            <span>Kept on this device only. Problems mark themselves fixed when things work again.</span>
+            <Button small kind="ghost" onClick={async () => { if (await ask("Clear the problem history on this device?", { ok: "Clear" })) clearErrors(); }}>Clear history</Button>
+          </div>
         </div>
       )}
     </Card>

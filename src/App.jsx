@@ -17,6 +17,7 @@ import * as cloud from "./lib/supabase.js";
 import * as R from "./lib/reading.js";
 import { setUsageHooks } from "./lib/ai.js";
 import { cleanDebtFields } from "./lib/debtinfo.js";
+import { logError, resolveErrors, openProblems } from "./lib/errors.js";
 
 // Store-name matching improved (Chase "ORIG CO NAME:" lines, bill pay, Zelle). Re-derive
 // each transaction's store name with the current rules and drop learned rules that were
@@ -90,6 +91,12 @@ export default function App() {
   const [settings, setSettings] = useState(null);
   const [tab, setTab] = useState("Dashboard");
   const phone = useIsPhone();
+  const [problems, setProblems] = useState(() => openProblems()); // unfixed problems → red dot on Settings
+  useEffect(() => {
+    const on = () => setProblems(openProblems());
+    window.addEventListener("ba-errors", on);
+    return () => window.removeEventListener("ba-errors", on);
+  }, []);
   const go = t => { setTab(t); setDrill(null); window.scrollTo(0, 0); };
   const [drill, setDrill] = useState(null); // Dashboard → Transactions "show me these"
   const [month, setMonth] = useState(thisMonth());
@@ -134,6 +141,7 @@ export default function App() {
         ? { state: "error", text: `Synced with ${r.errors.length} problem${r.errors.length === 1 ? "" : "s"}: ${r.errors[0]}` }
         : { state: "ok", text: changed ? `Google Calendar updated: ${r.created} added, ${r.updated} changed, ${r.removed} removed` : "Google Calendar is up to date" });
     } catch (e) {
+      logError("Google Calendar", e);
       setGStatus({ state: "error", text: e.message, expired: !!e.expired });
     } finally { gBusy.current = false; }
   }, [patchSettings]);
@@ -167,7 +175,9 @@ export default function App() {
       for (const [kind, ids] of Object.entries(ops.del || {})) await cloud.cloudDelete(kind, ids);
       lastSync.current = Date.now();
       setSyncStatus({ text: `Synced ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` });
+      resolveErrors("Sync");
     } catch (e) {
+      logError("Sync", e);
       // Offline or a hiccup: it's saved on this device, and the next sync sends it
       // (newer changes always win), so nothing is lost
       if (ops.del) queueDeletes(ops.del);
@@ -215,7 +225,10 @@ export default function App() {
         ? { text: "Synced, but Supabase needs an update", error: true,
             detail: `Run the latest supabase/schema.sql again in Supabase's SQL Editor (it's safe to run again).${cloud.deletesNotShared ? " Until then, things you delete on one device come back from the other." : ""}${missing.length ? ` Not syncing yet: ${missing.join(", ")}.` : ""}${cloud.missingColumns.size ? " Until then, book covers stay on this device." : ""}` }
         : { text: `Synced ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` });
+      if (behind) logError("Sync", new Error(`Supabase needs an update: schema cache / missing ${[...missing, ...cloud.missingColumns, cloud.deletesNotShared ? "deleted_items" : ""].filter(Boolean).join(", ")}`));
+      else resolveErrors("Sync");
     } catch (e) {
+      logError("Sync", e);
       setSyncStatus({ text: "Sync failed", error: true, detail: cloud.explainError(e) });
       console.error(e);
     }
@@ -518,7 +531,8 @@ export default function App() {
           <div style={{ flex: 1 }} />
           <SyncButton status={syncStatus} onSync={syncNow} compact />
           <Button small kind="primary" onClick={startImport} title="Import statements">↑ Import</Button>
-          <button aria-label="Settings" onClick={() => go("Settings")} style={{ background: "none", border: "none", color: tab === "Settings" ? C.accent : C.muted, padding: 4, width: 32, height: 32 }}>
+          <button aria-label="Settings" onClick={() => go("Settings")} style={{ position: "relative", background: "none", border: "none", color: tab === "Settings" ? C.accent : C.muted, padding: 4, width: 32, height: 32 }}>
+            {problems > 0 && <span style={{ position: "absolute", marginLeft: 14, marginTop: -4, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
           </button>
         </header>
@@ -532,7 +546,7 @@ export default function App() {
           {TABS.map(t => (
             <button key={t} onClick={() => go(t)}
               style={{ background: tab === t ? C.accentDim : "transparent", color: tab === t ? C.accent : C.muted, border: "none", borderRadius: 8, padding: "7px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT }}>
-              {t}
+              {t}{t === "Settings" && problems > 0 && <span title="Something needs fixing: see Problems & fixes" style={{ display: "inline-block", width: 7, height: 7, borderRadius: 4, background: C.loss, marginLeft: 5, verticalAlign: "middle" }} />}
             </button>
           ))}
         </nav>

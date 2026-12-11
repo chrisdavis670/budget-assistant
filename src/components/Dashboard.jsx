@@ -8,6 +8,7 @@ import { habitAdvice, hashString } from "../lib/ai.js";
 import { paymentHistory } from "../lib/payments.js";
 import { liveDebt } from "../lib/debtinfo.js";
 import { PaymentDots, CurrentStatus, Freshness } from "./PaymentStatus.jsx";
+import { logError } from "../lib/errors.js";
 
 const TONE = { bad: C.loss, warn: C.yellow, good: C.accent, info: C.blue };
 
@@ -83,6 +84,7 @@ export default function Dashboard({ data, settings, actions, sel, setSel, setMon
       actions.saveAiCache(c => ({ ...c, coach: { ...c.coach, [coachKey]: { text, at: new Date().toISOString() } } }));
       setAdvice(""); setAdviceState("idle");
     } catch (e) {
+      logError("Claude AI (coach)", e);
       setAdvice(e.message); setAdviceState("error");
     }
   };

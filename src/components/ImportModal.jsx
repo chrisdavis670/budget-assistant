@@ -6,6 +6,7 @@ import { guessCategoryWithSource, merchantKey, categoryColor, findTransferPairs 
 import { BANKS, guessAccountParts, joinAccount, splitAccount } from "../lib/accounts.js";
 import { looksLikeLoan, analyzeLoan } from "../lib/loans.js";
 import { missingInfo, cleanDebtFields, estimateTermMonths, DAY_FIELDS, validDay, cardMinimum } from "../lib/debtinfo.js";
+import { logError } from "../lib/errors.js";
 
 const ACCOUNT_TYPES = [["checking", "Checking"], ["savings", "Savings"], ["credit_card", "Credit card"], ["loan", "Loan (auto, personal, mortgage)"]];
 const absKey = t => `${t.date}|${Math.abs(Number(t.amount)).toFixed(2)}|${String(t.originalDescription || t.description).toUpperCase().replace(/\s+/g, " ").trim()}`;
@@ -76,6 +77,7 @@ export default function ImportModal({ files, existing, debts = [], rules, settin
           else setItem(i, { status: "confirm", hash });
         }
       } catch (e) {
+        logError("Import", e);
         setItem(i, { status: "error", error: e.message });
       }
     });
@@ -94,6 +96,7 @@ export default function ImportModal({ files, existing, debts = [], rules, settin
         onCacheDoc(it.hash, res);
         applyDoc(i, it.file, res, false);
       } catch (e) {
+        logError("Import", e);
         setItem(i, { status: "error", error: e.message });
         if (/AI requests for this month|API key/.test(e.message)) break; // no point trying the rest
       }

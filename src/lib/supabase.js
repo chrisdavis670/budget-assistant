@@ -1,3 +1,4 @@
+import { diagnose } from "./errors.js";
 // ── Supabase cloud sync ──────────────────────────────────────────────────────
 // Same approach as the Trading Journal (plain fetch, no library), plus a real
 // login (Supabase Auth) so every row is locked to your user by Row Level Security.
@@ -24,14 +25,8 @@ export function projectUrl(v) {
 
 // A sync error in plain words, with Supabase's own message kept at the end
 export function explainError(e) {
-  const m = String(e?.message || e || "");
-  const hint =
-    /Failed to fetch|NetworkError|ENOTFOUND|network/i.test(m) ? "Can't reach Supabase: check your internet connection and the Project URL." :
-    /42501|permission denied/i.test(m) ? "Supabase refused access: run the latest supabase/schema.sql again in the SQL Editor." :
-    /PGRST205|does not exist|schema cache/i.test(m) ? "A table is missing in Supabase: run the latest supabase/schema.sql in the SQL Editor." :
-    /JWT|401|invalid api key|No API key/i.test(m) ? "Your sign-in or key wasn't accepted: check the Publishable key, then sign out and back in." :
-    /paused|503|upstream/i.test(m) ? "Your Supabase project may be paused: open the Supabase dashboard and click Restore." : "";
-  return (hint ? hint + "\n\nDetails: " : "") + m.slice(0, 600);
+  const d = diagnose(e, "Sync");
+  return `${d.title}. ${d.fix.join(" ")}\n\nDetails: ${String(e?.message || e || "").slice(0, 600)}`;
 }
 
 export const isConfigured = () => !!(cfg.url && cfg.anonKey);
@@ -45,7 +40,11 @@ async function authRequest(path, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error_description || data.msg || data.message || `Sign-in failed (${res.status})`);
+  if (!res.ok) {
+    const e = new Error(`${data.error_description || data.msg || data.message || "Sign-in failed"} (HTTP ${res.status})`);
+    e.status = res.status; e.code = data.error_code || data.error || "";
+    throw e;
+  }
   return data;
 }
 
@@ -82,8 +81,14 @@ async function token() {
   try {
     setSession(await authRequest("token?grant_type=refresh_token", { refresh_token: session.refreshToken }));
   } catch (e) {
-    signOut();
-    throw new Error("Your cloud session expired. Sign in again in Settings.");
+    // Only a sign-in Supabase actually rejects signs you out. No signal, a paused project or a
+    // hiccup keeps you signed in: the app works on this device and syncs once Supabase answers.
+    const rejected = [400, 401, 403].includes(e.status) && /refresh|invalid_grant|not found|session|token/i.test(`${e.code} ${e.message}`);
+    if (rejected) {
+      signOut();
+      throw new Error("Your cloud session expired. Sign in again in Settings.");
+    }
+    throw e;
   }
   return session.accessToken;
 }
@@ -102,7 +107,7 @@ async function rest(path, options = {}) {
       ...(options.headers || {}),
     },
   });
-  if (!res.ok) throw new Error(`Cloud ${options.method || "GET"} ${path.split("?")[0]}: ${await res.text()}`);
+  if (!res.ok) throw new Error(`Cloud ${options.method || "GET"} ${path.split("?")[0]} (HTTP ${res.status}): ${(await res.text()) || res.statusText}`);
   const text = await res.text();
   return text ? JSON.parse(text) : [];
 }

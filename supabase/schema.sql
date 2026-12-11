@@ -177,3 +177,12 @@ begin
          using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
   end loop;
 end $$;
+
+-- ── Keep awake ───────────────────────────────────────────────────────────────
+-- Supabase pauses free projects after about a week without database activity.
+-- A daily GitHub job calls this (it only answers 1; it can't read any of your data).
+create or replace function public.keep_alive() returns integer
+  language sql stable
+  as $$ select 1 $$;
+revoke all on function public.keep_alive() from public;
+grant execute on function public.keep_alive() to anon, authenticated;
