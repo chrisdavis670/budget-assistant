@@ -38,3 +38,16 @@ test("problems: repeats become one entry with a count, and fix themselves when t
   logError("Sync", new Error("Cloud GET transactions (HTTP 540): "));
   assert.equal(readErrors().filter(e => e.area === "Sync").length, 2);
 });
+
+test("problems: Mark fixed, and Google problems clear once Google works again", async () => {
+  const { markFixed } = await import("../src/lib/errors.js");
+  clearErrors();
+  logError("Google Calendar", new Error("invalid_grant: Token has been expired or revoked (google)"));
+  logError("Google Calendar", new Error("Google Calendar: invalid_grant"));
+  assert.equal(readErrors()[0].title, "Google Calendar needs reconnecting");
+  resolveErrors("Google Calendar");
+  assert.equal(openProblems(), 0);
+  logError("Book lookup", new Error("Couldn't reach the book catalogs."));
+  markFixed(readErrors()[0].id);
+  assert.equal(openProblems(), 0);
+});

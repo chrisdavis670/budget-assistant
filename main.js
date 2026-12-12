@@ -5,6 +5,10 @@ const https = require('https');
 
 let mainWindow;
 
+// Windows groups the taskbar button by this ID; matching the installer's ID makes it use
+// the app's own icon and pin correctly
+if (process.platform === 'win32') app.setAppUserModelId('com.chris.budgetassistant');
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -13,7 +17,7 @@ function createWindow() {
     minHeight: 640,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     backgroundColor: '#0a0c10',
-    icon: path.join(__dirname, 'assets', 'icon.png'),
+    icon: path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

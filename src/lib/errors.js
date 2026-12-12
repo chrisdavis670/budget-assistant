@@ -120,6 +120,13 @@ export function resolveErrors(area) {
   if (changed) write(list);
 }
 
+// You fixed it yourself (or it doesn't matter any more)
+export function markFixed(id) {
+  const list = read();
+  const e = list.find(x => x.id === id);
+  if (e && !e.resolved) { e.resolved = true; e.resolvedAt = new Date().toISOString(); write(list); }
+}
+
 export const readErrors = read;
 export const clearErrors = () => write([]);
 export const openProblems = () => read().filter(e => !e.resolved).length;

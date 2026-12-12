@@ -10,7 +10,7 @@ import { mirroredDuplicates } from "../lib/cleanup.js";
 import * as gcal from "../lib/google.js";
 import serverCode from "../../supabase/functions/budget/index.ts?raw";
 import { IS_ELECTRON as DESKTOP } from "../lib/store.js";
-import { logError, readErrors, clearErrors, openProblems } from "../lib/errors.js";
+import { logError, readErrors, clearErrors, openProblems, resolveErrors, markFixed } from "../lib/errors.js";
 
 export default function Settings({ settings, saveSettings, data, actions, syncStatus, syncNow, google, phone }) {
   const [local, setLocal] = useState(settings);
@@ -25,7 +25,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
     setAuthMsg("");
     try {
       if (dirty) await saveSettings(local);
-      if (mode === "in") { await cloud.signIn(email, password); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
+      if (mode === "in") { await cloud.signIn(email, password); resolveErrors("Sign in"); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
       else {
         const r = await cloud.signUp(email, password);
         setAuthMsg(r.confirmed ? "Account created and signed in." : "Account created. Check your email to confirm it, then sign in here.");
@@ -285,6 +285,7 @@ function GoogleCard({ settings, google }) {
       setMsg("A Google sign-in page opened in your browser. Choose your account and allow access.");
       const refresh = await gcal.signIn({ ...settings, googleClientId: id.trim(), googleClientSecret: secret.trim() });
       await google.patch({ googleRefreshToken: refresh });
+      resolveErrors("Google Calendar");
       setMsg("Connected. Adding your dates to Google Calendar…");
       await google.sync();
       setMsg("");
@@ -504,6 +505,7 @@ function ProblemsCard() {
               )}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {!e.resolved && e.link && <a href={e.link.url} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}><Button small kind="primary">{e.link.label} ↗</Button></a>}
+                {!e.resolved && <Button small kind="ghost" onClick={() => markFixed(e.id)} title="You fixed it, or it doesn't matter any more">✓ Mark fixed</Button>}
                 <Button small kind="ghost" onClick={() => setShown(shown === e.id ? null : e.id)}>{shown === e.id ? "Hide details" : "Details"}</Button>
                 <Button small kind="ghost" onClick={() => copy(e)}>{copied === e.id ? "Copied ✓" : "Copy details"}</Button>
               </div>

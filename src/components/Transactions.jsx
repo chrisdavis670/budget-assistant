@@ -5,7 +5,7 @@ import { categoryList, categoryColor, merchantKey, categoryKind, CATEGORY_KINDS 
 import { monthsWithData, monthLabel, monthOf } from "../lib/report.js";
 import { suggestCategories } from "../lib/ai.js";
 import { saveTextFile } from "../lib/store.js";
-import { logError } from "../lib/errors.js";
+import { logError, resolveErrors } from "../lib/errors.js";
 
 const PAGE = 200;
 
@@ -82,6 +82,7 @@ export default function Transactions({ data, settings, actions, onImport, drill,
       // Remember every store we asked about, so they're never sent again
       actions.saveAiCache(c => ({ ...c, askedMerchants: [...c.askedMerchants, ...list.map(m => m.key)] }));
       const unsure = list.length - Object.keys(map).length;
+      resolveErrors("Claude AI (categorize)");
       setAiState(`Categorized ${n} transactions.${unsure ? ` Claude wasn't sure about ${unsure} store${unsure === 1 ? "" : "s"}; those are left for you and won't be sent again.` : ""} Fix any that look wrong; your fixes are remembered.`);
     } catch (e) { logError("Claude AI (categorize)", e); setAiState(e.message); }
   };

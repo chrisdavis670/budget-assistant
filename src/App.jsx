@@ -137,6 +137,7 @@ export default function App() {
         onProgress: (n, total) => !quiet && setGStatus({ state: "syncing", text: `Syncing to Google Calendar… ${n}/${total}` }) });
       await patchSettings({ googleCalendarId: r.calendarId, googleSynced: r.state, googleLastSync: r.at });
       const changed = r.created + r.updated + r.removed;
+      if (!r.errors.length) resolveErrors("Google Calendar"); // reconnected / working again
       setGStatus(r.errors.length
         ? { state: "error", text: `Synced with ${r.errors.length} problem${r.errors.length === 1 ? "" : "s"}: ${r.errors[0]}` }
         : { state: "ok", text: changed ? `Google Calendar updated: ${r.created} added, ${r.updated} changed, ${r.removed} removed` : "Google Calendar is up to date" });
