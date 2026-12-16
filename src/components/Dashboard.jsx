@@ -10,7 +10,7 @@ import { liveDebt } from "../lib/debtinfo.js";
 import { PaymentDots, CurrentStatus, Freshness } from "./PaymentStatus.jsx";
 import { logError, resolveErrors } from "../lib/errors.js";
 
-const TONE = { bad: C.loss, warn: C.yellow, good: C.accent, info: C.blue };
+const TONE = { get bad() { return C.loss; }, get warn() { return C.yellow; }, get good() { return C.accent; }, get info() { return C.blue; } };
 
 export default function Dashboard({ data, settings, actions, sel, setSel, setMonth, onImport, goToDebts, onDrill }) {
   const { budgets, debts } = data;

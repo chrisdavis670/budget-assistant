@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { C, MONO, Card, Button, Field, Modal, ProgressBar, inputStyle, ask, tell } from "./ui.jsx";
+import { C, MONO, Card, Button, Field, Modal, ProgressBar, inputStyle, ask, tell, useIsPhone } from "./ui.jsx";
 import * as R from "../lib/reading.js";
 import { searchBooks, findCover } from "../lib/books.js";
 import { newId } from "../lib/store.js";
@@ -86,7 +86,8 @@ export default function Reading({ data, actions }) {
       </div>
 
       {plan && <TodayCard plan={plan} books={books} log={log} today={today} save={save} onFinished={setSummaryFor} />}
-      {plan && <PlanCard plan={plan} books={books} log={log} today={today} save={save} saveBooks={saveBooks} ensurePlan={ensurePlan} onEdit={setEditing} />}
+      {plan && <WeekAhead plan={plan} books={books} today={today} log={log} />}
+      {plan && <PlanCard plan={plan} books={books} log={log} today={today} save={save} saveBooks={saveBooks} ensurePlan={ensurePlan} onEdit={setEditing} onOpen={setDetail} />}
       <FinishedCard books={books} log={log} onOpen={setDetail} />
       <LibraryCard books={books} plans={plans} log={log} today={today} onOpen={setDetail} saveCovers={found => save({ books: found })} />
       <RecapsCard log={log} books={books} />
@@ -140,8 +141,7 @@ function Welcome({ onStart, onEmpty, editing, setEditing, onSaveBook }) {
   return (
     <Card title="Reading plan">
       <div style={{ fontSize: 14, lineHeight: 1.7, marginBottom: 16 }}>
-        Set up your yearly reading plan. The app spreads the books evenly over Monday–Saturday so they're all done by Dec 31,
-        reminds you at 9 AM with today's pages, and keeps your 3-line recaps. Sundays are for a 10-minute review.
+        Books are spread over Mon–Sat to finish by Dec 31, with a 9 AM reminder and a short recap each day. Sundays: a 10-minute review.
       </div>
       <div style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap" }}>
         <Field label="Start on" style={{ width: 180 }}><input type="date" style={inputStyle} value={start} onChange={e => setStart(e.target.value)} /></Field>
@@ -149,7 +149,7 @@ function Welcome({ onStart, onEmpty, editing, setEditing, onSaveBook }) {
         <Button onClick={onEmpty}>Start with an empty list</Button>
       </div>
       <div style={{ fontSize: 12, marginTop: 12, color: C.muted }}>
-        Your 15 books: 12 main (As a Man Thinketh → The 48 Laws of Power) and 3 side books (Meditations, The Daily Trading Coach, Market Wizards). You can add or remove books at any time.
+        12 main + 3 side books. Add or remove any time.
       </div>
       {editing && <BookModal book={editing} plans={[]} onClose={() => setEditing(null)} onSave={b => { setEditing(null); onSaveBook({ ...b, id: newId(), planYear: null, position: 0 }); }} />}
     </Card>
@@ -166,7 +166,7 @@ function TodayCard({ plan, books, log, today, save, onFinished }) {
       <Card title="Today" right={st.done ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Logged</span> : null}>
         <div style={{ fontSize: 14 }}>Your {plan.year} plan starts <b>{fmtLong(st.starts)}</b>.</div>
         {first && <div style={{ fontSize: 13, color: C.muted, marginTop: 6, marginBottom: 12 }}>First day: {R.dayLabel(first, books)}</div>}
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Starting early? Log the page you're at. The plan then starts from there and spreads the rest to Dec 31, so every day gets a little lighter.</div>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Starting early? Log your page and the rest re-spreads.</div>
         <DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} mode="early" />
       </Card>
     );
@@ -197,7 +197,7 @@ function TodayCard({ plan, books, log, today, save, onFinished }) {
 function Behind({ t }) {
   if (t.behindDays > 0) return (
     <div style={{ fontSize: 13, color: C.yellow }}>
-      You're at {t.next ? <>p. {t.next.page} of {t.next.title}</> : "the start"}: about {t.behindPages} pages ({t.behindDays} reading day{t.behindDays === 1 ? "" : "s"}) behind. No cramming: read today's pages, and use Sunday to catch up.
+      {t.behindPages} pages behind ({t.behindDays} day{t.behindDays === 1 ? "" : "s"}). Just read today's pages; catch up on Sunday.
     </div>
   );
   if (t.aheadPages > 0) return <div style={{ fontSize: 13, color: C.accent }}>{t.aheadPages} pages ahead. Nice.</div>;
@@ -302,7 +302,8 @@ function RecapRow({ r, books }) {
 }
 
 // ── The plan for a year ──────────────────────────────────────────────────────
-function PlanCard({ plan, books, log, today, save, saveBooks, ensurePlan, onEdit }) {
+function PlanCard({ plan, books, log, today, save, saveBooks, ensurePlan, onEdit, onOpen }) {
+  const phone = useIsPhone();
   const pos = useMemo(() => R.positions(books, log), [books, log]);
   const from = today > plan.start ? today : plan.start;
   const p = R.pace(plan, books, { from, pos });
@@ -347,16 +348,16 @@ function PlanCard({ plan, books, log, today, save, saveBooks, ensurePlan, onEdit
     save({ books: moved, plans: [rebuilt(plan, nextBooks, log), rebuilt(nextPlan, nextBooks, log)] });
   };
   return (
-    <Card title={`${plan.year} plan`} right={<Button small kind="ghost" onClick={() => setSettings(!settings)}>{settings ? "Close settings" : "Settings"}</Button>}>
+    <Card collapse="r_plan" defaultOpen={!phone} title={`${plan.year} plan · ${total} pages/day`} right={<Button small kind="ghost" onClick={() => setSettings(!settings)}>{settings ? "Close" : "Settings"}</Button>}>
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>
-        {fmt(plan.start)} – {fmt(plan.end)} · Mon–Sat · <b style={{ color: C.text }}>{p.main} pages a day</b>{p.side ? <> + <b style={{ color: C.text }}>{p.side}</b> side</> : null}
-        {" "}= <b style={{ color: hold.over ? C.yellow : C.text }}>{total} pages ≈ {R.minutesFor(total, plan)} min</b> (your limit: {limit} pages{total >= limit - 0.5 && !hold.over ? ", you're at it" : ""}) · reminder {time12(plan.reminderTime)}
-        {plan.catchUpWeeks ? ` · last ${plan.catchUpWeeks} week(s) kept for catch-up` : ""}
+        Mon–Sat · <b style={{ color: C.text }}>{p.main}</b>{p.side ? <> + <b style={{ color: C.text }}>{p.side}</b> side</> : null}
+        {" "}= <b style={{ color: hold.over ? C.yellow : C.text }}>{total} pages ≈ {R.minutesFor(total, plan)} min</b> (limit {limit}) · {time12(plan.reminderTime)}
+        {plan.catchUpWeeks ? ` · ${plan.catchUpWeeks} wk catch-up` : ""}
       </div>
       {hold.over && (
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", background: `${C.yellow}14`, border: `1px solid ${C.yellow}55`, borderRadius: 8, padding: "10px 12px", marginBottom: 12, fontSize: 13 }}>
           <span style={{ flex: 1 }}>
-            That's more than your {limit}-page (≈{R.minutesFor(limit, plan)} min) daily limit. Suggestion: hold off on <b>{hold.move.map(id => books.find(b => b.id === id)?.title).join(", ")}</b> until {plan.year + 1}, which brings it to about {hold.after} pages a day.
+            Over your {limit}-page limit. Hold off on <b>{hold.move.map(id => books.find(b => b.id === id)?.title).join(", ")}</b> until {plan.year + 1}? That makes it about {hold.after} pages a day.
           </span>
           <Button small kind="primary" onClick={holdOff}>Hold off until {plan.year + 1}</Button>
           <Button small onClick={raise}>Raise my limit to {Math.ceil(total)}</Button>
@@ -375,14 +376,22 @@ function PlanCard({ plan, books, log, today, save, saveBooks, ensurePlan, onEdit
         if (!list.length) return null;
         return (
           <div key={track} style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>{track === "main" ? "Main books (one at a time)" : "Side reading (a few minutes a day)"}</div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>{track === "main" ? "Main books" : "Side reading"}</div>
             <div style={{ display: "grid", gap: 6 }}>
               {list.map((b, i) => {
                 const done = Math.min(R.bookLength(b), pos[b.id] || 0);
                 return (
+                  phone ? (
+                    // Phone: just the book and its dates; tap for details (edit, move, delete are there)
+                    <div key={b.id} className="drill-row no-wrap" onClick={() => onOpen(b.id)} style={{ display: "flex", gap: 10, alignItems: "baseline", fontSize: 13, padding: "6px 2px", cursor: "pointer" }}>
+                      <span style={{ color: C.muted, fontFamily: MONO, width: 18, flexShrink: 0 }}>{i + 1}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}><b>{b.title}</b>{b.summary ? " ✓" : ""}<div style={{ fontSize: 12, color: C.muted }}>{span(b.id)}</div></span>
+                      <span style={{ color: C.muted }}>›</span>
+                    </div>
+                  ) :
                   <div key={b.id} className="row-grid num-first" style={{ display: "grid", gridTemplateColumns: "26px 1fr 170px 130px auto", gap: 10, alignItems: "center", fontSize: 13 }}>
                     <span style={{ color: C.muted, fontFamily: MONO }}>{i + 1}</span>
-                    <span style={{ minWidth: 0 }}>
+                    <span style={{ minWidth: 0, cursor: "pointer" }} onClick={() => onOpen(b.id)} title="Details">
                       <b>{b.title}</b>{b.summary ? " ✓" : ""}<span style={{ color: C.muted }}> · {b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s` : `${b.pages} pages`}</span>
                       {b.note && <div style={{ fontSize: 11, color: C.muted }}>{b.note}</div>}
                     </span>
@@ -401,7 +410,6 @@ function PlanCard({ plan, books, log, today, save, saveBooks, ensurePlan, onEdit
           </div>
         );
       })}
-      <WeekAhead plan={plan} books={books} today={today} log={log} />
     </Card>
   );
 }
@@ -438,18 +446,18 @@ function PlanSettings({ plan, books, log, save, respread, keepPace }) {
 }
 
 function WeekAhead({ plan, books, today, log }) {
-  const days = plan.schedule.filter(d => d.date >= today).slice(0, 6);
+  const phone = useIsPhone();
+  const days = plan.schedule.filter(d => d.date >= today).slice(0, phone ? 4 : 6);
   if (!days.length) return null;
   const done = new Set(log.filter(e => e.done).map(e => e.date));
   return (
-    <div>
-      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", margin: "6px 0" }}>Coming up</div>
+    <Card collapse="r_week" defaultOpen title="Coming up">
       <div style={{ display: "grid", gap: 4 }}>
-        {days.map(d => <div key={d.date} style={{ fontSize: 13, display: "flex", gap: 10 }}>
-          <span style={{ color: C.muted, fontFamily: MONO, width: 90 }}>{fmt(d.date)}</span><span>{done.has(d.date) ? "✓ " : ""}{R.dayLabel(d, books)}</span>
+        {days.map(d => <div key={d.date} className="no-wrap" style={{ fontSize: 13, display: "flex", gap: 10 }}>
+          <span style={{ color: C.muted, fontFamily: MONO, width: 90, flexShrink: 0 }}>{fmt(d.date)}</span><span>{done.has(d.date) ? "✓ " : ""}{R.dayLabel(d, books)}</span>
         </div>)}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -490,7 +498,7 @@ function LibraryCard({ books, plans, log, today, onOpen, saveCovers }) {
   const FILTERS = [["all", `All ${infos.length}`], ["reading", `Reading ${count("reading")}`], ["notStarted", `Not started ${count("notStarted")}`], ["finished", `Finished ${count("finished")}`]];
   const shown = infos.filter(i => show === "all" || (show === "notStarted" ? ["scheduled", "library"].includes(i.status) : i.status === show));
   return (
-    <Card title="Library" right={coverJob
+    <Card collapse="r_library" defaultOpen title="Library" right={coverJob
       ? <span style={{ fontSize: 12, color: C.muted }}>{coverJob.done < coverJob.total ? `Finding covers… ${coverJob.done} of ${coverJob.total}` : `Found ${coverJob.found} of ${coverJob.total} covers`}</span>
       : noCover.length > 0 ? <Button small kind="ghost" onClick={findCovers} title="Looks up each book's cover on Open Library (free)">Find covers ({noCover.length})</Button> : null}>
       <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
@@ -521,7 +529,7 @@ function RecapsCard({ log, books }) {
   if (!recaps.length) return null;
   const shown = all ? recaps : recaps.slice(0, 6);
   return (
-    <Card title={`Your recaps (${recaps.length})`} right={recaps.length > 6 ? <Button small kind="ghost" onClick={() => setAll(!all)}>{all ? "Show fewer" : "Show all"}</Button> : null}>
+    <Card collapse="r_recaps" defaultOpen={false} title={`Your recaps (${recaps.length})`} right={recaps.length > 6 ? <Button small kind="ghost" onClick={() => setAll(!all)}>{all ? "Show fewer" : "Show all"}</Button> : null}>
       <div style={{ display: "grid", gap: 8 }}>{shown.map(r => <RecapRow key={r.id} r={r} books={books} />)}</div>
     </Card>
   );
@@ -640,11 +648,11 @@ function FinishedCard({ books, log, onOpen }) {
   const years = [...new Set(all.map(f => f.finished.slice(0, 4)))].sort().reverse();
   const [year, setYear] = useState("all");
   if (!all.length) return (
-    <Card title="Finished books"><div style={{ fontSize: 13, color: C.muted }}>Books you finish show up here with the date you finished, how long they took, your recaps and your 1-page summary. Already read some? Add them with "+ Add a book" and fill in "Finished on".</div></Card>
+    <Card title="Finished books"><div style={{ fontSize: 13, color: C.muted }}>None yet. Finished books show here with dates and your summary.</div></Card>
   );
   const shown = year === "all" ? all : all.filter(f => f.finished.startsWith(year));
   return (
-    <Card title={`Finished books (${shown.length})`} right={years.length > 1 ? (
+    <Card collapse="r_finished" defaultOpen title={`Finished books (${shown.length})`} right={years.length > 1 ? (
       <select value={year} onChange={e => setYear(e.target.value)} style={{ ...inputStyle, width: 110, padding: "4px 8px" }}>
         <option value="all">All years</option>{years.map(y => <option key={y}>{y}</option>)}
       </select>) : null}>

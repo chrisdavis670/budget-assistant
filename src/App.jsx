@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { C, FONT, MONO, Button, DialogHost, useIsPhone, APP_VERSION } from "./components/ui.jsx";
+import { C, FONT, MONO, Button, DialogHost, useIsPhone, APP_VERSION, resolveTheme } from "./components/ui.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import Transactions from "./components/Transactions.jsx";
 import Budgets from "./components/Budgets.jsx";
@@ -91,6 +91,13 @@ export default function App() {
   const [settings, setSettings] = useState(null);
   const [tab, setTab] = useState("Dashboard");
   const phone = useIsPhone();
+  // View mode: redraw everything when it changes (Settings → View, or the device switching)
+  const [theme, setTheme] = useState(() => resolveTheme());
+  useEffect(() => {
+    const on = () => setTheme(resolveTheme());
+    window.addEventListener("ba-theme", on);
+    return () => window.removeEventListener("ba-theme", on);
+  }, []);
   const [problems, setProblems] = useState(() => openProblems()); // unfixed problems → red dot on Settings
   useEffect(() => {
     const on = () => setProblems(openProblems());
@@ -516,7 +523,7 @@ export default function App() {
   setCustomCategoryKinds(data.categories); // which of your categories are saving / income
 
   return (
-    <div style={{ background: C.bg, color: C.text, fontFamily: FONT, minHeight: "100vh" }}>
+    <div key={theme} style={{ background: C.bg, color: C.text, fontFamily: FONT, minHeight: "100vh" }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap');
         select option { background: ${C.panel}; }
@@ -527,7 +534,9 @@ export default function App() {
         code { background: ${C.bg}; padding: 1px 5px; border-radius: 4px; color: ${C.text}; }
       `}</style>
       {phone ? (
-        <header className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 10, padding: "calc(10px + env(safe-area-inset-top)) 14px 10px", borderBottom: `1px solid ${C.border}`, background: C.panel, position: "sticky", top: 0, zIndex: 10 }}>
+        <header className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 10, padding: "calc(10px + env(safe-area-inset-top)) 14px 10px", borderBottom: `1px solid ${C.border}`,
+          // iPhone draws white status-bar text over the app: in Light mode keep a dark strip behind the clock
+          background: theme === "light" ? `linear-gradient(to bottom, #0f172a env(safe-area-inset-top), ${C.panel} env(safe-area-inset-top))` : C.panel, position: "sticky", top: 0, zIndex: 10 }}>
           <div style={{ fontWeight: 800, fontSize: 16 }}><span style={{ color: C.accent }}>●</span> {tab === "Dashboard" ? "Budget Assistant" : tab}</div>
           <div style={{ flex: 1 }} />
           <SyncButton status={syncStatus} onSync={syncNow} compact />

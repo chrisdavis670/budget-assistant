@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION } from "./ui.jsx";
+import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION, THEMES, themeChoice, setThemeChoice, resolveTheme } from "./ui.jsx";
 import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
 import * as cloud from "../lib/supabase.js";
 import { IS_ELECTRON, saveTextFile, openTextFile } from "../lib/store.js";
@@ -46,7 +46,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
     } catch (e) { tell(e.message); }
   };
 
-  const SECTIONS = ["problems", "claude", "sync", "phone", "accounts", "imports", "categories", "data", "google"];
+  const SECTIONS = ["view", "problems", "claude", "sync", "phone", "accounts", "imports", "categories", "data", "google"];
   const [fold, setFold] = useState(0); // bumping it redraws the sections after Open all / Close all
   const setAll = open => { try { SECTIONS.forEach(k => localStorage.setItem(`ba_open_${k}`, open ? "1" : "0")); } catch {} setFold(f => f + 1); };
 
@@ -57,6 +57,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
         <Button small kind="ghost" onClick={() => setAll(true)}>Open all</Button>
         <Button small kind="ghost" onClick={() => setAll(false)}>Close all</Button>
       </div>
+      <ViewCard />
       <ProblemsCard />
       <Card collapse="claude" title="Claude (reads PDFs & receipts, AI suggestions)">
         <div style={{ display: "grid", gap: 12 }}>
@@ -518,6 +519,23 @@ function ProblemsCard() {
           </div>
         </div>
       )}
+    </Card>
+  );
+}
+
+
+// ── View: Dark, Light, or Match my device (this device only) ─────────────────
+function ViewCard() {
+  const [choice, setChoice] = useState(themeChoice());
+  const pick = c => { setChoice(c); setThemeChoice(c); };
+  return (
+    <Card collapse="view" defaultOpen title="View" right={<span style={{ fontSize: 12, color: C.muted }}>{THEMES.find(t => t[0] === choice)?.[1]}</span>}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {THEMES.map(([k, label]) => <Button key={k} small kind={choice === k ? "primary" : "default"} onClick={() => pick(k)}>{label}</Button>)}
+      </div>
+      <div style={{ fontSize: 12, color: C.muted, marginTop: 8 }}>
+        {choice === "system" ? `Follows your ${IS_ELECTRON ? "Windows" : "phone's"} light/dark setting (now ${resolveTheme()}).` : "Just this device; your other devices keep their own choice."}
+      </div>
     </Card>
   );
 }

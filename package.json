@@ -1,6 +1,6 @@
 {
   "name": "budget-assistant",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Personal budgeting, spending reports and debt payoff planner",
   "main": "main.js",
   "scripts": {

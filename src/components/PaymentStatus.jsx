@@ -1,9 +1,9 @@
 import { C, money } from "./ui.jsx";
 import { STATUS_TEXT, fmtShort, daysOld } from "../lib/payments.js";
 
-export const STATUS_COLOR = {
-  paid: C.accent, late: C.yellow, partial: C.yellow, upcoming: C.blue,
-  "due-today": C.yellow, missed: C.loss, "no-data": "#475569", "nothing-due": "#64748b",
+export const STATUS_COLOR = { // getters: follow the view mode
+  get paid() { return C.accent; }, get late() { return C.yellow; }, get partial() { return C.yellow; }, get upcoming() { return C.blue; },
+  get "due-today"() { return C.yellow; }, get missed() { return C.loss; }, "no-data": "#94a3b8", get "nothing-due"() { return C.muted; },
 };
 
 // Row of dots, oldest → newest due date, with a tooltip on each

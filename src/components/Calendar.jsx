@@ -5,10 +5,11 @@ import { liveDebt } from "../lib/debtinfo.js";
 import { STATUS_TEXT, fmtShort } from "../lib/payments.js";
 import { STATUS_COLOR } from "./PaymentStatus.jsx";
 
+// Colors follow the view mode (getters read the current palette)
 const KINDS = {
-  due: { label: "Due dates", color: C.blue },
+  due: { label: "Due dates", get color() { return C.blue; } },
   closing: { label: "Statement closes", color: "#a78bfa" },
-  payday: { label: "Paydays", color: C.accent },
+  payday: { label: "Paydays", get color() { return C.accent; } },
   bill: { label: "Recurring bills", color: "#f59e0b" },
   reading: { label: "Reading", color: "#38bdf8" },
 };
@@ -86,7 +87,7 @@ export default function Calendar({ data, actions, settings = {}, patchSettings, 
                 <div key={key} onClick={() => setPicked(picked === key ? null : key)}
                   style={{ minHeight: 92, padding: 6, borderRight: i % 7 < 6 ? `1px solid ${C.border}` : "none", borderBottom: i < 35 ? `1px solid ${C.border}` : "none",
                     background: picked === key ? "#ffffff0a" : inMonth ? "transparent" : "#00000033", cursor: "pointer" }}>
-                  <div style={{ fontSize: 12, marginBottom: 4, color: key === todayIso ? "#04130d" : inMonth ? C.text : C.muted,
+                  <div style={{ fontSize: 12, marginBottom: 4, color: key === todayIso ? C.onAccent : inMonth ? C.text : C.muted,
                     background: key === todayIso ? C.accent : "transparent", borderRadius: 10, width: 22, height: 22, display: "grid", placeItems: "center", fontWeight: key === todayIso ? 700 : 400 }}>{d.getDate()}</div>
                   <div style={{ display: "grid", gap: 3 }}>
                     {evs.slice(0, 3).map(e => <Chip key={e.id} e={e} />)}

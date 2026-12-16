@@ -1,13 +1,54 @@
 import { useEffect, useRef, useState } from "react";
 
 // Same palette as the Trading Journal so the two apps feel like a set
-export const C = {
-  bg: "#0a0c10", panel: "#10141c", panel2: "#141a25", border: "#1e2535",
-  accent: "#00e5a0", accentDim: "#00e5a022",
-  loss: "#ff4d6d", lossDim: "#ff4d6d22",
-  text: "#e2e8f0", muted: "#64748b",
-  yellow: "#f5c518", blue: "#3b82f6",
+// ── View mode: Dark (pure black), Light, or Match my device ─────────────────
+// Every screen reads its colors from C when it draws, so switching swaps C's values
+// and redraws. Chosen per device (kept in this device's storage, not synced).
+export const PALETTES = {
+  dark: {
+    bg: "#000000", panel: "#0c0c0c", panel2: "#151515", border: "#262626",
+    accent: "#00e5a0", loss: "#ff4d6d", text: "#ededed", muted: "#8b8b8b",
+    yellow: "#f5c518", blue: "#3b82f6", onAccent: "#04130d", tabBar: "#0c0c0cf2", backdrop: "#000000b3",
+  },
+  light: {
+    bg: "#f3f5f8", panel: "#ffffff", panel2: "#f1f4f8", border: "#e1e6ed",
+    accent: "#00a274", loss: "#e11d48", text: "#0f172a", muted: "#64748b",
+    yellow: "#b7791f", blue: "#2563eb", onAccent: "#ffffff", tabBar: "#fffffff2", backdrop: "#0f172a66",
+  },
 };
+const withDims = p => ({ ...p, accentDim: p.accent + "22", lossDim: p.loss + "22" });
+export const C = withDims(PALETTES.dark);
+
+const THEME_KEY = "ba_theme";
+export const THEMES = [["system", "Match my device"], ["dark", "Dark"], ["light", "Light"]];
+export function themeChoice() { try { return localStorage.getItem(THEME_KEY) || "system"; } catch { return "system"; } }
+export function resolveTheme(choice = themeChoice()) {
+  if (choice === "light" || choice === "dark") return choice;
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+// Swaps every color in place (C and the shared styles below), then the page colors
+export function applyTheme(choice = themeChoice()) {
+  const name = resolveTheme(choice);
+  Object.assign(C, withDims(PALETTES[name]));
+  Object.assign(inputStyle, { background: C.bg, color: C.text, border: `1px solid ${C.border}` });
+  Object.assign(th, { color: C.muted, borderBottom: `1px solid ${C.border}`, background: C.panel });
+  Object.assign(td, { borderBottom: `1px solid ${C.border}` });
+  if (typeof document !== "undefined") {
+    const r = document.documentElement.style;
+    r.setProperty("--bg", C.bg); r.setProperty("--panel", C.panel); r.setProperty("--border", C.border);
+    r.setProperty("--muted", C.muted); r.setProperty("--accent", C.accent); r.setProperty("--tab-bar", C.tabBar);
+    r.colorScheme = name;
+    document.body && (document.body.style.background = C.bg);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", C.panel);
+  }
+  return name;
+}
+export function setThemeChoice(choice) {
+  try { localStorage.setItem(THEME_KEY, choice); } catch {}
+  const name = applyTheme(choice);
+  try { window.dispatchEvent(new Event("ba-theme")); } catch {}
+  return name;
+}
 export const FONT = "'DM Sans', system-ui, sans-serif";
 export const MONO = "'DM Mono', ui-monospace, monospace";
 
@@ -66,7 +107,7 @@ export function Card({ title, right, children, style, pad = 18, collapse, defaul
 export function Button({ children, onClick, kind = "default", disabled, small, style, title, type = "button", autoFocus }) {
   const kinds = {
     default: { background: C.panel2, color: C.text, border: `1px solid ${C.border}` },
-    primary: { background: C.accent, color: "#04130d", border: `1px solid ${C.accent}` },
+    primary: { background: C.accent, color: C.onAccent, border: `1px solid ${C.accent}` },
     danger: { background: C.lossDim, color: C.loss, border: `1px solid ${C.loss}55` },
     ghost: { background: "transparent", color: C.muted, border: "1px solid transparent" },
   };
@@ -126,7 +167,7 @@ export function Modal({ title, onClose, children, width = 760, footer }) {
   }, [onClose]);
   return (
     <div className="modal-back" onMouseDown={e => e.target === e.currentTarget && onClose?.()}
-      style={{ position: "fixed", inset: 0, background: "#000a", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }}>
+      style={{ position: "fixed", inset: 0, background: C.backdrop, display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }}>
       <div ref={box} className="modal-box" style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14, width, maxWidth: "100%", maxHeight: "90vh", display: "flex", flexDirection: "column" }}>
         <div style={{ padding: "16px 20px", borderBottom: `1px solid ${C.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ fontSize: 16, fontWeight: 700 }}>{title}</div>
