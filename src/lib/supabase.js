@@ -83,16 +83,6 @@ export async function changePassword(password) {
   if (!res.ok) throw new Error(`${data.error_description || data.msg || data.message || "Couldn't change the password"} (HTTP ${res.status})`);
 }
 
-// Forgot your password? You own the Supabase project, so you can set a new one there:
-// this makes a one-line SQL command for Supabase's SQL Editor. Only a scrambled version
-// (bcrypt hash, what Supabase itself stores) goes in it, never the password itself.
-export async function passwordResetSql(email, password) {
-  const { default: bcrypt } = await import("bcryptjs");
-  const hash = (await bcrypt.hash(password, 10)).replace(/^\$2b\$/, () => "$2a$");
-  const safeEmail = String(email).trim().toLowerCase().replace(/'/g, "''");
-  return `update auth.users set encrypted_password = '${hash}', updated_at = now() where lower(email) = '${safeEmail}' returning email;`;
-}
-
 export function signOut() {
   session = null;
   onSessionChange({ refreshToken: "", email: "" });

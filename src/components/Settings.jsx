@@ -26,7 +26,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
     setAuthMsg("");
     try {
       if (dirty) await saveSettings(local);
-      if (mode === "in") { await cloud.signIn(email, password); resolveErrors("Sign in"); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
+      if (mode === "in") { await cloud.signIn(email, password); resolveErrors("Sign in"); setPwOpen(false); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
       else {
         const r = await cloud.signUp(email, password);
         setAuthMsg(r.confirmed ? "Account created and signed in." : "Account created. Check your email to confirm it, then sign in here.");
@@ -116,12 +116,15 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
                 <Button kind="ghost" onClick={() => { cloud.signOut(); setAuthMsg("Signed out. Data stays on this computer."); }}>Sign out</Button>
               </div>
             ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto auto", gap: 10, alignItems: "end" }}>
-                <Field label="Email"><input style={inputStyle} value={email} onChange={e => setEmail(e.target.value)} /></Field>
-                <Field label="Password"><input type="password" style={inputStyle} value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === "Enter" && auth("in")} /></Field>
-                <Button kind="primary" disabled={!email || !password || !local.supabaseUrl || !local.supabaseAnonKey} onClick={() => auth("in")}>Sign in</Button>
+              // A real <form> with username/current-password, so iPhone Passwords (and other password
+              // managers) offer to save the password and fill it in next time
+              <form onSubmit={e => { e.preventDefault(); if (email && password && local.supabaseUrl && local.supabaseAnonKey) auth("in"); }}
+                style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto auto", gap: 10, alignItems: "end" }}>
+                <Field label="Email"><input style={inputStyle} type="email" name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} /></Field>
+                <Field label="Password"><input type="password" name="password" autoComplete="current-password" style={inputStyle} value={password} onChange={e => setPassword(e.target.value)} /></Field>
+                <Button type="submit" kind="primary" disabled={!email || !password || !local.supabaseUrl || !local.supabaseAnonKey}>Sign in</Button>
                 <Button disabled={!email || password.length < 6 || !local.supabaseUrl || !local.supabaseAnonKey} onClick={() => auth("up")}>Create account</Button>
-              </div>
+              </form>
             )}
             {!cloud.isSignedIn() && <Button small kind="ghost" style={{ marginTop: 8, color: C.accent, padding: 0 }} onClick={() => setPwOpen(o => !o)}>Forgot password?</Button>}
             {pwOpen && <PasswordBox signedIn={cloud.isSignedIn()} email={cloud.isSignedIn() ? cloud.signedInEmail() : email} onDone={() => setPwOpen(false)} />}
@@ -398,55 +401,46 @@ function CopyRow({ label, value, secret, hint }) {
     </Field>
   );
 }
-// Change password (signed in: done right here) or Forgot password (signed out: you own
-// the Supabase project, so you set the new one there with a copy-and-paste command;
-// no email needed, which Supabase's free plan barely sends)
-function PasswordBox({ signedIn, email: startEmail, onDone }) {
-  const [email, setEmail] = useState(startEmail || "");
+// Change password (signed in). Signed out, "Forgot password?" explains the easy way back
+// in; recovery codes (no email needed, works on a brand-new device) come next.
+function PasswordBox({ signedIn, email, onDone }) {
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [msg, setMsg] = useState(null);
-  const [sql, setSql] = useState("");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const problem = pw.length < 6 ? "At least 6 characters." : pw !== pw2 ? "The two passwords don't match." : !signedIn && !/\S+@\S+/.test(email) ? "Enter your sign-in email." : "";
-  const go = async () => {
+  const step = { fontSize: 13, lineHeight: 1.6 };
+  if (!signedIn) return (
+    <div style={{ marginTop: 12, display: "grid", gap: 8, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>Forgot password</div>
+      <div style={step}><b>Saved on your iPhone?</b> Tap the password box and pick it from the suggestions, or look in Settings → Passwords.</div>
+      <div style={step}><b>Still signed in on another device</b> (your phone, another computer)? Open Settings → Cloud sync → <b>Change password</b> there, then sign in here with the new one.</div>
+      <div style={{ fontSize: 12, color: C.muted }}>Your data is safe either way: it stays in your Supabase and on your devices.</div>
+      <div><Button small kind="ghost" onClick={onDone}>Close</Button></div>
+    </div>
+  );
+  const problem = pw.length < 6 ? "At least 6 characters." : pw !== pw2 ? "The two passwords don't match." : "";
+  const go = async e => {
+    e.preventDefault();
+    if (problem) return;
     setBusy(true); setMsg(null);
-    try {
-      if (signedIn) { await cloud.changePassword(pw); setMsg({ ok: true, text: "Password changed. Use the new one when you sign in on another device." }); setPw(""); setPw2(""); }
-      else setSql(await cloud.passwordResetSql(email, pw));
-    } catch (e) { logError("Sign in", e); setMsg({ ok: false, text: e.message }); }
+    try { await cloud.changePassword(pw); setMsg({ ok: true, text: "Password changed. Use the new one when you sign in on another device." }); setPw(""); setPw2(""); }
+    catch (err) { logError("Sign in", err); setMsg({ ok: false, text: err.message }); }
     setBusy(false);
   };
-  const step = { fontSize: 13, lineHeight: 1.6 };
   return (
-    <div style={{ marginTop: 12, display: "grid", gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
-      <div style={{ fontSize: 13, fontWeight: 600 }}>{signedIn ? "Change password" : "Forgot password"}</div>
-      {!signedIn && <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>Choose a new password here. The app turns it into a short command you run in your own Supabase project. No email needed.</div>}
-      {!signedIn && <Field label="Your sign-in email"><input style={inputStyle} value={email} autoCapitalize="none" onChange={e => { setEmail(e.target.value); setSql(""); }} /></Field>}
-      <Field label="New password"><input type="password" style={inputStyle} value={pw} onChange={e => { setPw(e.target.value); setSql(""); }} /></Field>
-      <Field label="New password again"><input type="password" style={inputStyle} value={pw2} onChange={e => { setPw2(e.target.value); setSql(""); }} onKeyDown={e => e.key === "Enter" && !problem && go()} /></Field>
+    <form onSubmit={go} style={{ marginTop: 12, display: "grid", gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>Change password</div>
+      {/* tells iPhone Passwords which saved login to update */}
+      <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
+      <Field label="New password"><input type="password" name="new-password" autoComplete="new-password" style={inputStyle} value={pw} onChange={e => setPw(e.target.value)} /></Field>
+      <Field label="New password again"><input type="password" name="new-password-again" autoComplete="new-password" style={inputStyle} value={pw2} onChange={e => setPw2(e.target.value)} /></Field>
       {pw && problem && <div style={{ fontSize: 12, color: C.yellow }}>{problem}</div>}
-      {!sql && (
-        <div style={{ display: "flex", gap: 10 }}>
-          <Button kind="primary" disabled={!!problem || busy} onClick={go}>{busy ? "Working…" : signedIn ? "Save new password" : "Make the command"}</Button>
-          <Button kind="ghost" onClick={onDone}>Close</Button>
-        </div>
-      )}
+      <div style={{ display: "flex", gap: 10 }}>
+        <Button type="submit" kind="primary" disabled={!!problem || busy}>{busy ? "Saving…" : "Save new password"}</Button>
+        <Button kind="ghost" onClick={onDone}>Close</Button>
+      </div>
       {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
-      {sql && (
-        <ol style={{ margin: 0, display: "grid", gap: 8, padding: "0 0 0 20px" }}>
-          <li style={step}>
-            <Button small onClick={async () => { if (await copy(sql)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }}>{copied ? "Copied ✓" : "Copy command"}</Button>
-            <span style={{ fontSize: 11, color: C.muted, marginLeft: 8 }}>It holds a scrambled version of the password, never the password itself.</span>
-          </li>
-          <li style={step}>Sign in at <b>supabase.com</b> → open this app's project → <b>SQL Editor</b> → <b>New query</b>. Paste it and click <b>Run</b>.</li>
-          <li style={step}>You should see one row with your email. If you see "No rows returned", the email didn't match: fix it above and copy again.</li>
-          <li style={step}>Come back here and sign in with the new password.</li>
-          <li style={{ ...step, listStyle: "none", marginLeft: -20 }}><Button kind="ghost" small onClick={onDone}>Done</Button></li>
-        </ol>
-      )}
-    </div>
+    </form>
   );
 }
 
