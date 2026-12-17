@@ -227,6 +227,13 @@ export default function App() {
         if (toPush.length) await cloud.cloudUpsert(kind, toPush);
       }
       dataRef.current = next; setData(next); await saveData(next);
+      // Phone keys made on another device (e.g. on the phone): use the same ones here
+      try {
+        const keys = await cloud.loadPhoneKeys();
+        const s = settingsRef.current || {};
+        if (keys && (keys.accessKey !== s.phoneAccessKey || keys.calendarKey !== s.phoneCalendarKey))
+          await patchSettings({ phoneAccessKey: keys.accessKey, phoneCalendarKey: keys.calendarKey });
+      } catch { /* older Supabase without app_prefs: nothing to pick up */ }
       lastSync.current = Date.now();
       const behind = missing.length || cloud.deletesNotShared || cloud.missingColumns.size;
       setSyncStatus(behind
@@ -240,7 +247,7 @@ export default function App() {
       setSyncStatus({ text: "Sync failed", error: true, detail: cloud.explainError(e) });
       console.error(e);
     }
-  }, []);
+  }, [patchSettings]);
 
   // Pick up what you did on your phone (e.g. reading checked off with Claude) when you
   // come back to the app: sync on focus, at most every 2 minutes
@@ -281,7 +288,8 @@ export default function App() {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York",
       extraPayment: Number(d.extraPayment ?? 100) || 0,
     };
-    const body = { prefs, accessKey: s.phoneAccessKey || null, calendarKey: s.phoneCalendarKey || null };
+    // keys only when sent on purpose (force), so this device can't overwrite keys made on another
+    const body = force ? { prefs, accessKey: s.phoneAccessKey || null, calendarKey: s.phoneCalendarKey || null } : { prefs };
     const fp = JSON.stringify(body);
     if (!force && fp === prefsSent.current) return;
     try { await cloud.pushPrefs(body); prefsSent.current = fp; setPrefsStatus({ state: "ok" }); }

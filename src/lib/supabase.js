@@ -173,11 +173,23 @@ export const SYNCED_KINDS = Object.keys(TABLES);
 
 // One row of app settings the phone server reads (see app_prefs in schema.sql)
 export async function pushPrefs({ prefs, accessKey, calendarKey }) {
+  // The two phone keys are only sent on purpose (Create / Make new keys / Send keys again).
+  // Routine updates leave them out, so a device that doesn't have the keys can never
+  // wipe or roll back the ones in the cloud.
+  const row = { prefs, updated_at: new Date().toISOString() };
+  if (accessKey !== undefined) row.access_key = accessKey || null;
+  if (calendarKey !== undefined) row.calendar_key = calendarKey || null;
   await rest("app_prefs?on_conflict=user_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify([{ prefs, access_key: accessKey || null, calendar_key: calendarKey || null, updated_at: new Date().toISOString() }]),
+    body: JSON.stringify([row]),
   });
+}
+// The phone keys saved in the cloud (made on any device), or null
+export async function loadPhoneKeys() {
+  const rows = await rest("app_prefs?select=access_key,calendar_key");
+  const r = Array.isArray(rows) ? rows[0] : null;
+  return r && r.access_key && r.calendar_key ? { accessKey: r.access_key, calendarKey: r.calendar_key } : null;
 }
 export const cloudUrl = () => cfg.url;
 
