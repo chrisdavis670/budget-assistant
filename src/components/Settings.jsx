@@ -17,6 +17,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
   const [email, setEmail] = useState(settings.supabaseEmail || "");
   const [password, setPassword] = useState("");
   const [authMsg, setAuthMsg] = useState("");
+  const [pwOpen, setPwOpen] = useState(false);
   const [newCat, setNewCat] = useState(false);
   const set = (k, v) => setLocal(s => ({ ...s, [k]: v }));
   const dirty = ["anthropicKey", "model", "lightModel", "aiMonthlyLimit", "supabaseUrl", "supabaseAnonKey"].some(k => String(local[k] ?? "") !== String(settings[k] ?? ""));
@@ -111,6 +112,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
               <div style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13 }}>
                 <span style={{ flex: 1 }}>Signed in as <b>{cloud.signedInEmail()}</b></span>
                 <Button onClick={syncNow}>Sync now</Button>
+                <Button kind="ghost" onClick={() => setPwOpen(o => !o)}>Change password</Button>
                 <Button kind="ghost" onClick={() => { cloud.signOut(); setAuthMsg("Signed out. Data stays on this computer."); }}>Sign out</Button>
               </div>
             ) : (
@@ -121,6 +123,8 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
                 <Button disabled={!email || password.length < 6 || !local.supabaseUrl || !local.supabaseAnonKey} onClick={() => auth("up")}>Create account</Button>
               </div>
             )}
+            {!cloud.isSignedIn() && <Button small kind="ghost" style={{ marginTop: 8, color: C.accent, padding: 0 }} onClick={() => setPwOpen(o => !o)}>Forgot password?</Button>}
+            {pwOpen && <PasswordBox signedIn={cloud.isSignedIn()} email={cloud.isSignedIn() ? cloud.signedInEmail() : email} onDone={() => setPwOpen(false)} />}
             {authMsg && <div style={{ fontSize: 12, marginTop: 10, color: C.muted }}>{authMsg}</div>}
             {syncStatus.error && syncStatus.detail && (
               <div style={{ fontSize: 12, marginTop: 10, color: C.loss, background: C.lossDim, borderRadius: 8, padding: "10px 12px", whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text" }}>
@@ -394,6 +398,58 @@ function CopyRow({ label, value, secret, hint }) {
     </Field>
   );
 }
+// Change password (signed in: done right here) or Forgot password (signed out: you own
+// the Supabase project, so you set the new one there with a copy-and-paste command;
+// no email needed, which Supabase's free plan barely sends)
+function PasswordBox({ signedIn, email: startEmail, onDone }) {
+  const [email, setEmail] = useState(startEmail || "");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [msg, setMsg] = useState(null);
+  const [sql, setSql] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const problem = pw.length < 6 ? "At least 6 characters." : pw !== pw2 ? "The two passwords don't match." : !signedIn && !/\S+@\S+/.test(email) ? "Enter your sign-in email." : "";
+  const go = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      if (signedIn) { await cloud.changePassword(pw); setMsg({ ok: true, text: "Password changed. Use the new one when you sign in on another device." }); setPw(""); setPw2(""); }
+      else setSql(await cloud.passwordResetSql(email, pw));
+    } catch (e) { logError("Sign in", e); setMsg({ ok: false, text: e.message }); }
+    setBusy(false);
+  };
+  const step = { fontSize: 13, lineHeight: 1.6 };
+  return (
+    <div style={{ marginTop: 12, display: "grid", gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>{signedIn ? "Change password" : "Forgot password"}</div>
+      {!signedIn && <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>Choose a new password here. The app turns it into a short command you run in your own Supabase project. No email needed.</div>}
+      {!signedIn && <Field label="Your sign-in email"><input style={inputStyle} value={email} autoCapitalize="none" onChange={e => { setEmail(e.target.value); setSql(""); }} /></Field>}
+      <Field label="New password"><input type="password" style={inputStyle} value={pw} onChange={e => { setPw(e.target.value); setSql(""); }} /></Field>
+      <Field label="New password again"><input type="password" style={inputStyle} value={pw2} onChange={e => { setPw2(e.target.value); setSql(""); }} onKeyDown={e => e.key === "Enter" && !problem && go()} /></Field>
+      {pw && problem && <div style={{ fontSize: 12, color: C.yellow }}>{problem}</div>}
+      {!sql && (
+        <div style={{ display: "flex", gap: 10 }}>
+          <Button kind="primary" disabled={!!problem || busy} onClick={go}>{busy ? "Working…" : signedIn ? "Save new password" : "Make the command"}</Button>
+          <Button kind="ghost" onClick={onDone}>Close</Button>
+        </div>
+      )}
+      {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
+      {sql && (
+        <ol style={{ margin: 0, display: "grid", gap: 8, padding: "0 0 0 20px" }}>
+          <li style={step}>
+            <Button small onClick={async () => { if (await copy(sql)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }}>{copied ? "Copied ✓" : "Copy command"}</Button>
+            <span style={{ fontSize: 11, color: C.muted, marginLeft: 8 }}>It holds a scrambled version of the password, never the password itself.</span>
+          </li>
+          <li style={step}>Sign in at <b>supabase.com</b> → open this app's project → <b>SQL Editor</b> → <b>New query</b>. Paste it and click <b>Run</b>.</li>
+          <li style={step}>You should see one row with your email. If you see "No rows returned", the email didn't match: fix it above and copy again.</li>
+          <li style={step}>Come back here and sign in with the new password.</li>
+          <li style={{ ...step, listStyle: "none", marginLeft: -20 }}><Button kind="ghost" small onClick={onDone}>Done</Button></li>
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function PhoneCard({ settings, phone }) {
   const base = cloud.projectUrl(settings.supabaseUrl);
   const signedIn = !!settings.supabaseRefreshToken;
