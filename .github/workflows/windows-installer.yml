@@ -31,7 +31,7 @@ jobs:
         run: node scripts/check-no-secrets.mjs
       - run: npm test
       - name: Build the installer
-        run: npm run dist:win
+        run: npm run build && npx electron-builder --win --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Publish it on the Releases page
