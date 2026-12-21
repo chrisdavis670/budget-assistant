@@ -54,8 +54,38 @@ function createWindow() {
   });
 }
 
+// ── Self-updating ─────────────────────────────────────────────────────────
+// On open (and every 6 hours) the installed app asks GitHub's Releases page for a newer
+// version, downloads it in the background, and the app shows "Update ready → Restart".
+// Only the app's code comes from there; your data folder is never touched.
+let updater = null;
+let updateState = { state: 'idle' };
+function sendUpdate(next) {
+  updateState = { ...updateState, ...next, at: new Date().toISOString() };
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-state', updateState);
+}
+function setupUpdates() {
+  if (!app.isPackaged) { updateState = { state: 'dev' }; return; }
+  try { updater = require('electron-updater').autoUpdater; } catch { updateState = { state: 'unavailable' }; return; }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true; // if you don't restart now, it installs next time you close the app
+  updater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
+  updater.on('update-not-available', () => sendUpdate({ state: 'current' }));
+  updater.on('update-available', i => sendUpdate({ state: 'downloading', version: i.version, percent: 0 }));
+  updater.on('download-progress', p => sendUpdate({ state: 'downloading', percent: Math.round(p.percent || 0) }));
+  updater.on('update-downloaded', i => sendUpdate({ state: 'ready', version: i.version }));
+  updater.on('error', e => sendUpdate({ state: 'error', error: String((e && e.message) || e).split('\n')[0].slice(0, 300) }));
+  const check = () => updater.checkForUpdates().catch(() => {});
+  setTimeout(check, 8000);
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+ipcMain.handle('update-get', () => updateState);
+ipcMain.handle('update-check', () => { if (updater) updater.checkForUpdates().catch(() => {}); return updateState; });
+ipcMain.handle('update-install', () => { if (updater && updateState.state === 'ready') setImmediate(() => updater.quitAndInstall(true, true)); return true; });
+
 app.whenReady().then(() => {
   createWindow();
+  setupUpdates();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

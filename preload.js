@@ -14,4 +14,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   googleSignIn:   (params) => ipcRenderer.invoke('google-sign-in', params),
   googleRefresh:  (params) => ipcRenderer.invoke('google-refresh', params),
   googleApi:      (params) => ipcRenderer.invoke('google-api', params),
+  updateGet:      ()       => ipcRenderer.invoke('update-get'),
+  updateCheck:    ()       => ipcRenderer.invoke('update-check'),
+  updateInstall:  ()       => ipcRenderer.invoke('update-install'),
+  onUpdate:       (fn)     => { const h = (_, s) => fn(s); ipcRenderer.on('update-state', h); return () => ipcRenderer.removeListener('update-state', h); },
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useUpdate, updateText, CAN_UPDATE } from "../lib/update.js";
 import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION, THEMES, themeChoice, setThemeChoice, resolveTheme } from "./ui.jsx";
 import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
 import * as cloud from "../lib/supabase.js";
@@ -58,6 +59,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
         <Button small kind="ghost" onClick={() => setAll(true)}>Open all</Button>
         <Button small kind="ghost" onClick={() => setAll(false)}>Close all</Button>
       </div>
+      {CAN_UPDATE && <UpdateRow />}
       <ViewCard />
       <ProblemsCard />
       <Card collapse="claude" title="Claude (reads PDFs & receipts, AI suggestions)">
@@ -441,6 +443,19 @@ function PasswordBox({ signedIn, email, onDone }) {
       </div>
       {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
     </form>
+  );
+}
+
+// Desktop: self-updating status (new versions come from GitHub's Releases page)
+function UpdateRow() {
+  const u = useUpdate();
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: u.state === "ready" ? C.accent : C.muted, marginTop: -8 }}>
+      <span style={{ flex: 1, minWidth: 200 }}>Updates: {updateText(u)}</span>
+      {u.state === "ready"
+        ? <Button small kind="primary" onClick={u.install}>Restart & update</Button>
+        : <Button small kind="ghost" disabled={u.state === "checking" || u.state === "downloading" || u.state === "dev"} onClick={u.check}>Check for updates</Button>}
+    </div>
   );
 }
 

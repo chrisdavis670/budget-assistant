@@ -40,11 +40,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          EXE=$(ls release/*.exe | grep -vi blockmap | head -1)
+          EXE="release/Budget-Assistant-Setup-$VERSION.exe"
+          test -f "$EXE" && test -f release/latest.yml
+          # fixed name for the always-newest download link; the versioned file + latest.yml + blockmap are what the app's self-updater reads
           cp "$EXE" Budget-Assistant-Setup.exe
-          NOTES="Windows installer for Budget Assistant $VERSION. Download Budget-Assistant-Setup.exe and run it. Windows may say \"Windows protected your PC\" because the app isn't signed: click More info, then Run anyway. No data or keys are in it: after installing, enter your own Supabase details in Settings and sign in."
+          FILES=("$EXE" "$EXE.blockmap" release/latest.yml Budget-Assistant-Setup.exe)
+          NOTES="Windows installer for Budget Assistant $VERSION. Download Budget-Assistant-Setup.exe and run it. Windows may say \"Windows protected your PC\" because the app isn't signed: click More info, then Run anyway. Installed copies update themselves from here. No data or keys are in it: after installing, enter your own Supabase details in Settings and sign in."
           if gh release view "v$VERSION" >/dev/null 2>&1; then
-            gh release upload "v$VERSION" Budget-Assistant-Setup.exe --clobber
+            gh release upload "v$VERSION" "${FILES[@]}" --clobber
           else
-            gh release create "v$VERSION" Budget-Assistant-Setup.exe --title "Budget Assistant $VERSION" --notes "$NOTES" --latest
+            gh release create "v$VERSION" "${FILES[@]}" --title "Budget Assistant $VERSION" --notes "$NOTES" --latest
           fi

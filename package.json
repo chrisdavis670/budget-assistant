@@ -1,6 +1,6 @@
 {
   "name": "budget-assistant",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Personal budgeting, spending reports and debt payoff planner",
   "main": "main.js",
   "scripts": {
@@ -11,9 +11,10 @@
     "dist:win": "npm run build && electron-builder --win",
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:linux": "npm run build && electron-builder --linux",
-    "build:phone": "esbuild server/phone.js --bundle --format=esm --platform=neutral --target=es2022 --banner:js=\"// @ts-nocheck\n// Budget Assistant phone server. Paste this whole file into Supabase → Edge Functions → budget. Built from server/phone.js; don't edit here.\" --outfile=supabase/functions/budget/index.ts"
+    "build:phone": "esbuild server/phone.js --bundle --format=esm --platform=neutral --target=es2022 --banner:js=\"// @ts-nocheck\n// Budget Assistant phone server. Paste this whole file into Supabase \u2192 Edge Functions \u2192 budget. Built from server/phone.js; don't edit here.\" --outfile=supabase/functions/budget/index.ts"
   },
   "dependencies": {
+    "electron-updater": "6.1.8",
     "recharts": "^2.12.7"
   },
   "devDependencies": {
@@ -54,9 +55,17 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Budget-Assistant-Setup-${version}.${ext}"
     },
-    "afterPack": "scripts/set-exe-icon.cjs"
+    "afterPack": "scripts/set-exe-icon.cjs",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "chrisdavis670",
+        "repo": "budget-assistant"
+      }
+    ]
   },
   "author": "Chris"
 }

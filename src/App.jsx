@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { C, FONT, MONO, Button, DialogHost, useIsPhone, APP_VERSION, resolveTheme } from "./components/ui.jsx";
+import { useUpdate } from "./lib/update.js";
 import Dashboard from "./components/Dashboard.jsx";
 import Transactions from "./components/Transactions.jsx";
 import Budgets from "./components/Budgets.jsx";
@@ -87,6 +88,7 @@ const Icon = ({ d }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 export default function App() {
+  const update = useUpdate();
   const [data, setData] = useState(null);
   const [settings, setSettings] = useState(null);
   const [tab, setTab] = useState("Dashboard");
@@ -559,6 +561,7 @@ export default function App() {
         <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: 0.2, display: "flex", alignItems: "baseline", gap: 6 }}>
           <span><span style={{ color: C.accent }}>●</span> Budget Assistant</span>
           <span title="Version of the app that's open" style={{ fontSize: 10, fontWeight: 600, color: C.muted, fontFamily: MONO }}>v{APP_VERSION}</span>
+          {update.state === "ready" && <Button small kind="primary" style={{ marginLeft: 6 }} title="Installs the new version and reopens the app. Your data isn't touched." onClick={update.install}>Update {update.version} ready · Restart</Button>}
         </div>
         <nav style={{ display: "flex", gap: 4 }}>
           {TABS.map(t => (

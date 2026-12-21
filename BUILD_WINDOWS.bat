@@ -35,7 +35,7 @@ if %errorlevel% neq 0 ( echo Packaging failed. & if not defined BA_NO_PAUSE paus
 echo.
 echo ============================================
 echo  SUCCESS! Your app is in the "release" folder.
-echo  Look for "Budget Assistant Setup x.x.x.exe"
+echo  Look for "Budget-Assistant-Setup-x.x.x.exe"
 echo ============================================
 if not defined BA_NO_PAUSE pause
 exit /b 0
