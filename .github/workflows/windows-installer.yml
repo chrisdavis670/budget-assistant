@@ -1,0 +1,50 @@
+# Builds the Windows installer on GitHub's own Windows computer and puts it on this
+# repository's Releases page, so any PC can download it without the code folder.
+# Only the app's code goes in it: no keys, no data (the same check as the phone app runs first).
+# Always-newest link: https://github.com/chrisdavis670/budget-assistant/releases/latest/download/Budget-Assistant-Setup.exe
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch: # the "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write # to create the release and upload the installer
+
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: No keys or personal files in the code
+        run: node scripts/check-no-secrets.mjs
+      - run: npm test
+      - name: Build the installer
+        run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Publish it on the Releases page
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          EXE=$(ls release/*.exe | grep -vi blockmap | head -1)
+          cp "$EXE" Budget-Assistant-Setup.exe
+          NOTES="Windows installer for Budget Assistant $VERSION. Download Budget-Assistant-Setup.exe and run it. Windows may say \"Windows protected your PC\" because the app isn't signed: click More info, then Run anyway. No data or keys are in it: after installing, enter your own Supabase details in Settings and sign in."
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" Budget-Assistant-Setup.exe --clobber
+          else
+            gh release create "v$VERSION" Budget-Assistant-Setup.exe --title "Budget Assistant $VERSION" --notes "$NOTES" --latest
+          fi
