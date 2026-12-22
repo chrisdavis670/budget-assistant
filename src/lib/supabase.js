@@ -83,6 +83,37 @@ export async function changePassword(password) {
   if (!res.ok) throw new Error(`${data.error_description || data.msg || data.message || "Couldn't change the password"} (HTTP ${res.status})`);
 }
 
+// ── Recovery codes (forgot password without email) ──────────────────────────
+// Replaces your codes: old ones stop working. Only scrambled copies are uploaded.
+export async function saveRecoveryCodes(hashed) {
+  if (!isSignedIn()) throw new Error("Sign in first.");
+  await rest("recovery_codes?id=not.is.null", { method: "DELETE" });
+  await rest("recovery_codes", { method: "POST", body: JSON.stringify(hashed.map(h => ({ salt: h.salt, hash: h.hash }))) });
+}
+// → { total, left } or null when signed out / the table isn't set up yet
+export async function recoveryCodeCount() {
+  const rows = await rest("recovery_codes?select=used_at");
+  if (!Array.isArray(rows)) return null;
+  return { total: rows.length, left: rows.filter(r => !r.used_at).length };
+}
+// Signed out: email + one code + new password, checked by your phone server
+export async function recoverWithCode({ url, anonKey, email, code, password }) {
+  const base = projectUrl(url);
+  if (!base || !anonKey) throw new Error("Enter your Supabase Project URL and Publishable key above first.");
+  let res;
+  try {
+    res = await fetch(`${base}/functions/v1/budget/recover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: anonKey },
+      body: JSON.stringify({ email: email.trim(), code, password }),
+    });
+  } catch (e) { throw new Error(`Couldn't reach your phone server (${e.message}). Check your internet connection.`); }
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 404) throw new Error("Your phone server doesn't know about recovery codes yet: in Settings → Phone access, copy the server code and deploy it again in Supabase (HTTP 404).");
+  if (!res.ok || !j.ok) throw new Error(`${j.error || j.message || "Couldn't reset the password"} (HTTP ${res.status})`);
+  return j;
+}
+
 export function signOut() {
   session = null;
   onSessionChange({ refreshToken: "", email: "" });

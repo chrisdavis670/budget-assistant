@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useUpdate, updateText, CAN_UPDATE } from "../lib/update.js";
+import { makeCodes, hashCode, CODE_COUNT } from "../lib/recovery.js";
 import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION, THEMES, themeChoice, setThemeChoice, resolveTheme } from "./ui.jsx";
 import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
 import * as cloud from "../lib/supabase.js";
@@ -10,6 +11,8 @@ import { NewCategory } from "./Transactions.jsx";
 import { mirroredDuplicates } from "../lib/cleanup.js";
 import * as gcal from "../lib/google.js";
 import serverCode from "../../supabase/functions/budget/index.ts?raw";
+import setupSql from "../../supabase/schema.sql?raw";
+const SERVER_VERSION = (serverCode.match(/VERSION = "([\d.]+)"/) || [])[1] || "";
 import { IS_ELECTRON as DESKTOP } from "../lib/store.js";
 import { logError, readErrors, clearErrors, openProblems, resolveErrors, markFixed } from "../lib/errors.js";
 
@@ -23,11 +26,11 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
   const set = (k, v) => setLocal(s => ({ ...s, [k]: v }));
   const dirty = ["anthropicKey", "model", "lightModel", "aiMonthlyLimit", "supabaseUrl", "supabaseAnonKey"].some(k => String(local[k] ?? "") !== String(settings[k] ?? ""));
 
-  const auth = async mode => {
+  const auth = async (mode, em = email, pw = password) => {
     setAuthMsg("");
     try {
       if (dirty) await saveSettings(local);
-      if (mode === "in") { await cloud.signIn(email, password); resolveErrors("Sign in"); setPwOpen(false); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
+      if (mode === "in") { await cloud.signIn(em, pw); resolveErrors("Sign in"); setPwOpen(false); setAuthMsg("Signed in. Syncing…"); await syncNow(); setAuthMsg("Signed in."); }
       else {
         const r = await cloud.signUp(email, password);
         setAuthMsg(r.confirmed ? "Account created and signed in." : "Account created. Check your email to confirm it, then sign in here.");
@@ -129,7 +132,10 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
               </form>
             )}
             {!cloud.isSignedIn() && <Button small kind="ghost" style={{ marginTop: 8, color: C.accent, padding: 0 }} onClick={() => setPwOpen(o => !o)}>Forgot password?</Button>}
-            {pwOpen && <PasswordBox signedIn={cloud.isSignedIn()} email={cloud.isSignedIn() ? cloud.signedInEmail() : email} onDone={() => setPwOpen(false)} />}
+            {pwOpen && <PasswordBox signedIn={cloud.isSignedIn()} email={cloud.isSignedIn() ? cloud.signedInEmail() : email}
+              url={local.supabaseUrl} anonKey={local.supabaseAnonKey}
+              onRecovered={(em, pw) => { setEmail(em); auth("in", em, pw); }} onDone={() => setPwOpen(false)} />}
+            {cloud.isSignedIn() && <RecoveryCodes />}
             {authMsg && <div style={{ fontSize: 12, marginTop: 10, color: C.muted }}>{authMsg}</div>}
             {syncStatus.error && syncStatus.detail && (
               <div style={{ fontSize: 12, marginTop: 10, color: C.loss, background: C.lossDim, borderRadius: 8, padding: "10px 12px", whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text" }}>
@@ -405,21 +411,13 @@ function CopyRow({ label, value, secret, hint }) {
 }
 // Change password (signed in). Signed out, "Forgot password?" explains the easy way back
 // in; recovery codes (no email needed, works on a brand-new device) come next.
-function PasswordBox({ signedIn, email, onDone }) {
+function PasswordBox({ signedIn, email, url, anonKey, onRecovered, onDone }) {
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const step = { fontSize: 13, lineHeight: 1.6 };
-  if (!signedIn) return (
-    <div style={{ marginTop: 12, display: "grid", gap: 8, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
-      <div style={{ fontSize: 13, fontWeight: 600 }}>Forgot password</div>
-      <div style={step}><b>Saved on your iPhone?</b> Tap the password box and pick it from the suggestions, or look in Settings → Passwords.</div>
-      <div style={step}><b>Still signed in on another device</b> (your phone, another computer)? Open Settings → Cloud sync → <b>Change password</b> there, then sign in here with the new one.</div>
-      <div style={{ fontSize: 12, color: C.muted }}>Your data is safe either way: it stays in your Supabase and on your devices.</div>
-      <div><Button small kind="ghost" onClick={onDone}>Close</Button></div>
-    </div>
-  );
+  if (!signedIn) return <ForgotBox email={email} url={url} anonKey={anonKey} onRecovered={onRecovered} onDone={onDone} />;
   const problem = pw.length < 6 ? "At least 6 characters." : pw !== pw2 ? "The two passwords don't match." : "";
   const go = async e => {
     e.preventDefault();
@@ -447,6 +445,111 @@ function PasswordBox({ signedIn, email, onDone }) {
 }
 
 // Desktop: self-updating status (new versions come from GitHub's Releases page)
+// Signed out and forgot the password: a recovery code (any device, no email), or the easy ways
+function ForgotBox({ email: startEmail, url, anonKey, onRecovered, onDone }) {
+  const [email, setEmail] = useState(startEmail || "");
+  const [code, setCode] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const step = { fontSize: 13, lineHeight: 1.6 };
+  const problem = !/\S+@\S+/.test(email) ? "Enter your sign-in email." : code.replace(/[^0-9a-z]/gi, "").length < 10 ? "Enter one recovery code (like 7KQ4M-2XP9R)." : pw.length < 6 ? "New password: at least 6 characters." : pw !== pw2 ? "The two passwords don't match." : "";
+  const go = async e => {
+    e.preventDefault();
+    if (problem) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await cloud.recoverWithCode({ url, anonKey, email, code, password: pw });
+      setMsg({ ok: true, text: `Password changed. Signing you in… (${r.left} recovery code${r.left === 1 ? "" : "s"} left; make new ones in Settings if you're running low.)` });
+      onRecovered?.(email.trim(), pw);
+    } catch (err) { logError("Sign in", err); setMsg({ ok: false, text: err.message }); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ marginTop: 12, display: "grid", gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>Forgot password</div>
+      <div style={step}><b>Saved on your iPhone?</b> Tap the password box and pick it from the suggestions, or look in Settings → Passwords.</div>
+      <div style={step}><b>Still signed in on another device?</b> Use <b>Change password</b> there (Settings → Cloud sync), then sign in here with the new one.</div>
+      <form onSubmit={go} style={{ display: "grid", gap: 10, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
+        <div style={step}><b>Use a recovery code</b>: works on any device, no email needed. Each code works once.</div>
+        <input type="email" name="username" autoComplete="username" hidden readOnly value={email} />
+        <Field label="Your sign-in email"><input style={inputStyle} type="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} /></Field>
+        <Field label="Recovery code"><input style={{ ...inputStyle, fontFamily: MONO, letterSpacing: 1 }} autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="one-time-code" placeholder="7KQ4M-2XP9R" value={code} onChange={e => setCode(e.target.value)} /></Field>
+        <Field label="New password"><input type="password" name="new-password" autoComplete="new-password" style={inputStyle} value={pw} onChange={e => setPw(e.target.value)} /></Field>
+        <Field label="New password again"><input type="password" autoComplete="new-password" style={inputStyle} value={pw2} onChange={e => setPw2(e.target.value)} /></Field>
+        {(code || pw) && problem && <div style={{ fontSize: 12, color: C.yellow }}>{problem}</div>}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <Button type="submit" kind="primary" disabled={!!problem || busy}>{busy ? "Checking…" : "Set new password"}</Button>
+          <Button kind="ghost" onClick={onDone}>Close</Button>
+        </div>
+        {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
+      </form>
+      <div style={{ fontSize: 12, color: C.muted }}>Your data is safe either way: it stays in your Supabase and on your devices.</div>
+    </div>
+  );
+}
+
+// Signed in: make (or replace) your recovery codes, shown once
+function RecoveryCodes() {
+  const [count, setCount] = useState(undefined); // undefined = loading, null = not set up
+  const [codes, setCodes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const refresh = () => cloud.recoveryCodeCount().then(setCount).catch(e => { setCount(null); if (!/recovery_codes|PGRST205|404/.test(e.message)) logError("Sign in", e); });
+  useEffect(() => { refresh(); }, []);
+  const make = async () => {
+    if (count?.total && !await ask("Make new recovery codes? Your old ones stop working right away.", { ok: "Make new codes", danger: true })) return;
+    setBusy(true); setMsg(null);
+    try {
+      const fresh = makeCodes();
+      await cloud.saveRecoveryCodes(await Promise.all(fresh.map(hashCode)));
+      setCodes(fresh); setSaved(false); refresh();
+    } catch (e) {
+      logError("Sign in", e);
+      setMsg(/recovery_codes|PGRST205|42P01/.test(e.message)
+        ? "Your Supabase needs the latest setup code first: Settings → Phone access → Copy setup code, then run it in Supabase → SQL Editor."
+        : e.message);
+    }
+    setBusy(false);
+  };
+  const text = codes ? `Budget Assistant recovery codes (${cloud.signedInEmail()})\nMade ${new Date().toLocaleDateString()}. Each code works once. Keep these somewhere safe and private.\n\n${codes.join("\n")}\n` : "";
+  const none = count && count.left === 0;
+  return (
+    <div style={{ marginTop: 12, display: "grid", gap: 8, background: C.bg, border: `1px solid ${none || count?.total === 0 ? C.yellow + "88" : C.border}`, borderRadius: 8, padding: 12 }}>
+      <div className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ flex: 1, minWidth: 200, fontSize: 13 }}>
+          <b>Recovery codes</b>{" "}
+          <span style={{ color: count?.left ? C.muted : C.yellow }}>
+            {count === undefined ? "…" : count === null ? "· not set up yet" : count.total === 0 ? "· none yet: make them so you can always get back in" : `· ${count.left} of ${count.total} left`}
+          </span>
+        </div>
+        {!codes && <Button small kind={count?.left ? "ghost" : "primary"} disabled={busy} onClick={make}>{busy ? "Making…" : count?.total ? "Make new codes" : "Make recovery codes"}</Button>}
+      </div>
+      {!codes && <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>If you forget your password and aren't signed in anywhere, one of these codes lets you set a new one on any device. No email needed.</div>}
+      {msg && <div style={{ fontSize: 12, color: C.loss }}>{msg}</div>}
+      {codes && (
+        <div style={{ display: "grid", gap: 10 }}>
+          <div style={{ fontSize: 13, color: C.yellow, lineHeight: 1.5 }}><b>Save these now.</b> They're shown only this once. Keep them somewhere private and away from your devices: a photo in a hidden album, Notes, or a paper copy with your flash drive.</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 6, fontFamily: MONO, fontSize: 15, letterSpacing: 1 }} className="keep-cols">
+            {codes.map(c => <div key={c} style={{ padding: "6px 8px", border: `1px solid ${C.border}`, borderRadius: 6, background: C.panel, textAlign: "center", userSelect: "all" }}>{c}</div>)}
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button small onClick={async () => { if (await copy(text)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }}>{copied ? "Copied ✓" : "Copy all"}</Button>
+            <Button small onClick={() => saveTextFile("Budget Assistant recovery codes.txt", text)}>Save as a file</Button>
+          </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
+            <input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} /> I saved my codes somewhere safe
+          </label>
+          <div><Button small kind="primary" disabled={!saved} onClick={() => setCodes(null)}>Done</Button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UpdateRow() {
   const u = useUpdate();
   return (
@@ -465,6 +568,7 @@ function PhoneCard({ settings, phone }) {
   const hasKeys = !!(settings.phoneAccessKey && settings.phoneCalendarKey);
   const [check, setCheck] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
   const [open, setOpen] = useState(!hasKeys);
   const mcpUrl = `${base}/functions/v1/budget/mcp`;
   const calUrl = `${base.replace(/^https?:/, "webcal:")}/functions/v1/budget/calendar/${settings.phoneCalendarKey}.ics`;
@@ -480,7 +584,9 @@ function PhoneCard({ settings, phone }) {
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.ok) {
         const cal = await fetch(calUrl.replace(/^webcal:/, "https:"));
-        setCheck(cal.ok ? { state: "ok", text: `Server is running (v${j.version}) and your calendar link works.` }
+        const old = SERVER_VERSION && j.version !== SERVER_VERSION;
+        if (cal.ok && old) setCheck({ state: "warn", text: `Server is running (v${j.version}), but there's a newer one (v${SERVER_VERSION}) with new features. Do steps 1 and 2 again: copy the setup code and the server code, and paste each in Supabase.` });
+        else setCheck(cal.ok ? { state: "ok", text: `Server is running (v${j.version}) and your calendar link works.` }
           : { state: "warn", text: `Server is running, but it doesn't know your keys yet (${cal.status}). Click "Send keys again", wait a few seconds and check again.` });
       } else if (r.status === 401) setCheck({ state: "bad", text: "Supabase blocked it: turn OFF \"Verify JWT\" (JWT verification) on the budget function (step 3)." });
       else if (r.status === 404) setCheck({ state: "bad", text: "No function named \"budget\" found. Do step 2, and make sure the name is exactly budget." });
@@ -503,7 +609,8 @@ function PhoneCard({ settings, phone }) {
           <Button small kind="ghost" style={{ justifySelf: "start", color: C.accent }} onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} setup steps</Button>
           {open && (
             <ol style={{ margin: 0, display: "grid", gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 12px 12px 32px" }}>
-              <li style={step}>In Supabase → <b>SQL Editor</b>, run the latest <code>supabase/schema.sql</code> again (it adds the table for these keys; safe to re-run).</li>
+              <li style={step}>In Supabase → <b>SQL Editor</b> → <b>New query</b>, paste the setup code and click <b>Run</b>. It's safe to run again any time (it only adds what's missing).
+                <div style={{ marginTop: 6 }}><Button small onClick={async () => { if (await copy(setupSql)) { setCopiedSql(true); setTimeout(() => setCopiedSql(false), 2000); } }}>{copiedSql ? "Copied ✓" : "Copy setup code"}</Button></div></li>
               <li style={step}>
                 In Supabase → <b>Edge Functions</b> → <b>Deploy a new function</b> → <b>Via Editor</b>. Name it exactly <b>budget</b>. Delete the sample code, paste the server code, and click <b>Deploy</b>.
                 <div style={{ marginTop: 6 }}><Button small onClick={async () => { if (await copy(serverCode)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }}>{copied ? "Copied ✓" : "Copy server code"}</Button>

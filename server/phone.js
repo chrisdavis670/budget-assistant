@@ -3,6 +3,7 @@
 //   POST /budget/mcp                 → Claude (iPhone, Apple Watch, web) asks questions
 //   GET  /budget/calendar/<key>.ics  → your private calendar link for the iPhone
 //   GET  /budget/health              → "is it running?" check from the desktop app
+//   POST /budget/recover             → forgot password: email + recovery code → new password
 // It only reads. It uses the same math as the desktop app (bundled in), and the
 // keys you create in the app (Settings → Phone access) decide who can read.
 //
@@ -18,8 +19,9 @@ import { simulatePayoff, addMonths } from "../src/lib/debt.js";
 import { isPaid } from "../src/lib/eventtext.js";
 import { toICS } from "../src/lib/ics.js";
 import * as RD from "../src/lib/reading.js";
+import { codeMatches } from "../src/lib/recovery.js";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const env = name => (globalThis.Deno ? Deno.env.get(name) : globalThis.process?.env?.[name]) || "";
 
 // ── Database (your Supabase project, read-only use) ──────────────────────────
@@ -521,6 +523,58 @@ export async function handleMcp(body, load) {
   return one(body);
 }
 
+// ── Forgot password: recovery codes ──────────────────────────────────────────
+// Email + one unused recovery code + new password. The code is checked against the
+// scrambled copies saved in recovery_codes, used up, and the password is set with
+// Supabase's admin API. 5 wrong tries in an hour lock it for that account.
+const MAX_FAILS = 5, WINDOW_MS = 60 * 60 * 1000;
+function adminHeaders() {
+  const key = dbKey();
+  const h = { apikey: key, "Content-Type": "application/json" };
+  if (key.startsWith("eyJ")) h.Authorization = `Bearer ${key}`;
+  return h;
+}
+async function findUserByEmail(email, fetchImpl = fetch) {
+  const want = email.trim().toLowerCase();
+  for (let page = 1; page <= 20; page++) {
+    const res = await fetchImpl(`${env("SUPABASE_URL").replace(/\/+$/, "")}/auth/v1/admin/users?page=${page}&per_page=200`, { headers: adminHeaders() });
+    if (!res.ok) throw new Error(`Sign-in service: ${res.status} ${(await res.text()).slice(0, 200)}`);
+    const j = await res.json();
+    const users = j.users || [];
+    const hit = users.find(u => (u.email || "").toLowerCase() === want);
+    if (hit) return hit;
+    if (users.length < 200) return null;
+  }
+  return null;
+}
+export async function recover({ email, code, password }, opts = {}) {
+  const fetchImpl = opts.fetchImpl || fetch;
+  const wait = opts.wait ?? (ms => new Promise(r => setTimeout(r, ms)));
+  const no = { status: 400, body: { ok: false, error: "That email and code don't match an unused recovery code. Check both and try again." } };
+  if (!email || !code) return { status: 400, body: { ok: false, error: "Enter your email and one recovery code." } };
+  if (!password || password.length < 6) return { status: 400, body: { ok: false, error: "The new password needs at least 6 characters." } };
+  const user = await findUserByEmail(email, fetchImpl);
+  if (!user) { await wait(800); return no; }
+  const uid = encodeURIComponent(user.id);
+  const [att] = await db(`recovery_attempts?select=fails,window_start&user_id=eq.${uid}`, { fetchImpl });
+  const fresh = !att || Date.now() - Date.parse(att.window_start) > WINDOW_MS;
+  if (!fresh && att.fails >= MAX_FAILS) return { status: 429, body: { ok: false, error: "Too many wrong tries. For safety it's locked for an hour; try again after that." } };
+  const rows = await db(`recovery_codes?select=id,salt,hash&user_id=eq.${uid}&used_at=is.null`, { fetchImpl });
+  let match = null;
+  for (const r of rows) if (await codeMatches(code, r)) { match = r; break; }
+  if (!match) {
+    await dbWrite("recovery_attempts?on_conflict=user_id", { fetchImpl, body: [{ user_id: user.id, fails: fresh ? 1 : att.fails + 1, window_start: fresh ? new Date().toISOString() : att.window_start }] });
+    await wait(800);
+    return rows.length ? no : { status: 400, body: { ok: false, error: "There are no unused recovery codes for this account. Make new ones in Settings on a device where you're signed in." } };
+  }
+  // Use the code up first, so it can never work twice even if the next step fails
+  await dbWrite(`recovery_codes?id=eq.${encodeURIComponent(match.id)}`, { method: "PATCH", fetchImpl, prefer: "return=minimal", body: { used_at: new Date().toISOString() } });
+  const res = await fetchImpl(`${env("SUPABASE_URL").replace(/\/+$/, "")}/auth/v1/admin/users/${uid}`, { method: "PUT", headers: adminHeaders(), body: JSON.stringify({ password }) });
+  if (!res.ok) throw new Error(`Couldn't set the new password: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  if (att) await dbWrite(`recovery_attempts?user_id=eq.${uid}`, { method: "DELETE", fetchImpl, prefer: "return=minimal" });
+  return { status: 200, body: { ok: true, left: rows.length - 1 } };
+}
+
 // ── HTTP entry ───────────────────────────────────────────────────────────────
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", ...extra } });
 export async function handle(req, opts = {}) {
@@ -533,6 +587,13 @@ export async function handle(req, opts = {}) {
     const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (route[0] === "health" || route.length === 0) return json({ ok: true, app: "Budget Assistant phone server", version: VERSION, database: !!(env("SUPABASE_URL") && dbKey()) }, 200, cors);
+
+    if (route[0] === "recover") {
+      if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST", ...cors } });
+      let body; try { body = await req.json(); } catch { return json({ ok: false, error: "Bad request" }, 400, cors); }
+      const r = await recover(body || {}, opts);
+      return json(r.body, r.status, cors);
+    }
 
     if (route[0] === "calendar" && req.method === "GET") {
       const key = (route[1] || "").replace(/\.ics$/i, "");
@@ -559,7 +620,7 @@ export async function handle(req, opts = {}) {
     }
     return new Response("Not found", { status: 404 });
   } catch (e) {
-    return json({ error: e.message }, 500);
+    return json({ error: e.message }, 500, { "Access-Control-Allow-Origin": "*" });
   }
 }
 

@@ -151,6 +151,28 @@ create table if not exists public.app_prefs (
   updated_at   timestamptz not null default now()
 );
 
+-- Recovery codes: one-time codes to set a new password without email. Only a
+-- scrambled version (salt + PBKDF2 hash) is stored; the phone server checks them.
+create table if not exists public.recovery_codes (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  salt       text not null,
+  hash       text not null,
+  used_at    timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- Wrong recovery-code tries, so the server can lock after 5 in an hour.
+-- Only the phone server touches this (no access for the app or visitors).
+create table if not exists public.recovery_attempts (
+  user_id      uuid primary key references auth.users(id) on delete cascade,
+  fails        int not null default 0,
+  window_start timestamptz not null default now()
+);
+revoke all on public.recovery_attempts from anon, authenticated;
+grant select, insert, update, delete on public.recovery_attempts to service_role;
+alter table public.recovery_attempts enable row level security;
+
 -- What you deleted, and when, so every device deletes it too (otherwise a device
 -- that still has its copy would upload it again on its next sync)
 create table if not exists public.deleted_items (
@@ -165,7 +187,7 @@ create table if not exists public.deleted_items (
 do $$
 declare t text;
 begin
-  foreach t in array array['transactions', 'budgets', 'debts', 'category_rules', 'custom_categories', 'app_prefs', 'reading_books', 'reading_plans', 'reading_log', 'deleted_items'] loop
+  foreach t in array array['transactions', 'budgets', 'debts', 'category_rules', 'custom_categories', 'app_prefs', 'reading_books', 'reading_plans', 'reading_log', 'deleted_items', 'recovery_codes'] loop
     -- Supabase no longer opens new tables to the app automatically (2026): allow your
     -- signed-in account and the phone server only. Anonymous visitors get nothing.
     execute format('revoke all on public.%I from anon', t);
