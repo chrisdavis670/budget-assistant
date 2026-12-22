@@ -24,7 +24,7 @@ export function useUpdate() {
 export function updateText(u) {
   switch (u.state) {
     case "checking": return "Checking for updates…";
-    case "current": return "You have the newest version.";
+    case "current": return `You have the newest version${u.at ? ` (checked ${new Date(u.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})` : ""}.`;
     case "downloading": return `Downloading version ${u.version || "new"}… ${u.percent ? u.percent + "%" : ""}`;
     case "ready": return `Version ${u.version} is ready. Restart to install it (or it installs next time you close the app).`;
     case "error": return /ENOTFOUND|ETIMEDOUT|ECONNRE|net::|network/i.test(u.error || "")
