@@ -2,7 +2,7 @@
 const api = typeof window !== "undefined" ? window.electronAPI : null;
 export const IS_ELECTRON = !!api?.isElectron;
 
-export const EMPTY_DATA = { transactions: [], budgets: [], debts: [], rules: [], categories: [], imports: [], readingBooks: [], readingPlans: [], readingLog: [] };
+export const EMPTY_DATA = { transactions: [], budgets: [], debts: [], rules: [], categories: [], imports: [], readingBooks: [], readingPlans: [], readingLog: [], savingsGoals: [], billNotes: [] };
 export const DEFAULT_SETTINGS = {
   anthropicKey: "", model: "", lightModel: "", aiMonthlyLimit: 30, aiUsage: null,
   supabaseUrl: "", supabaseAnonKey: "", supabaseRefreshToken: "", supabaseEmail: "",

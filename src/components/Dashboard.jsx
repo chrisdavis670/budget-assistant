@@ -9,10 +9,11 @@ import { paymentHistory } from "../lib/payments.js";
 import { liveDebt } from "../lib/debtinfo.js";
 import { PaymentDots, CurrentStatus, Freshness } from "./PaymentStatus.jsx";
 import { logError, resolveErrors } from "../lib/errors.js";
+import { WeekCard, GoalsCard } from "./WeekAhead.jsx";
 
 const TONE = { get bad() { return C.loss; }, get warn() { return C.yellow; }, get good() { return C.accent; }, get info() { return C.blue; } };
 
-export default function Dashboard({ data, settings, actions, sel, setSel, setMonth, onImport, goToDebts, onDrill }) {
+export default function Dashboard({ data, settings, actions, sel, setSel, setMonth, onImport, goToDebts, goToCalendar, goToReading, onDrill }) {
   const { budgets, debts } = data;
   // Click a number to see the transactions behind it
   const drill = (show, extra = {}) => onDrill?.({ start: period.start, end: period.end, accounts: accts, show, periodLabel: `${fmtDay(period.start)} – ${fmtDay(period.end)}`, ...extra });
@@ -91,6 +92,7 @@ export default function Dashboard({ data, settings, actions, sel, setSel, setMon
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      {allTx.length > 0 && <WeekCard data={data} actions={actions} goToCalendar={goToCalendar} goToReading={goToReading} onImport={onImport} />}
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <select value={customOpen ? "custom" : sel.key === "month" ? `m:${sel.ym}` : sel.key}
           onChange={e => {
@@ -144,6 +146,7 @@ export default function Dashboard({ data, settings, actions, sel, setSel, setMon
       </div>
 
       {debts.length > 0 && <DebtPayments debts={debts} transactions={allTx} goToDebts={goToDebts} />}
+      {allTx.length > 0 && <GoalsCard data={data} actions={actions} />}
 
       <div className="two-col" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.3fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
         <Card title="Spending by category" right={<span style={{ fontSize: 12, color: C.muted }}>bar = spent · line = budget{scale !== 1 ? ` (monthly × ${scale.toFixed(1)})` : ""}</span>}>

@@ -188,6 +188,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
         <div style={{ fontSize: 12, color: C.muted, marginTop: 10 }}>
           {data.transactions.length} transactions · {data.budgets.length} budgets · {data.debts.length} debts · {data.rules.length} learned category rules
         </div>
+        {IS_ELECTRON && window.electronAPI?.backupStatus && <AutoBackups settings={settings} patchSettings={phone.patch} onRestore={actions.replaceAll} />}
       </Card>
     </div>
   );
@@ -441,6 +442,66 @@ function PasswordBox({ signedIn, email, url, anonKey, onRecovered, onDone }) {
       </div>
       {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
     </form>
+  );
+}
+
+// Desktop: automatic weekly backups (on only where you turn them on, e.g. your main PC)
+const summarize = d => `${(d.transactions || []).length} transactions · ${(d.debts || []).length} debts · ${(d.budgets || []).length} budgets · ${(d.readingBooks || []).length} books · ${(d.savingsGoals || []).length} goals`;
+function AutoBackups({ settings, patchSettings, onRestore }) {
+  const api = window.electronAPI;
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+  const refresh = () => api.backupStatus().then(setSt).catch(e => setMsg({ ok: false, text: e.message }));
+  useEffect(() => { refresh(); }, []);
+  const on = !!settings.autoBackup;
+  const toggle = async () => {
+    await patchSettings({ autoBackup: !on });
+    if (!on) { setBusy(true); const r = await api.backupNow(); setBusy(false); setMsg(r.error ? { ok: false, text: r.error } : { ok: true, text: "Automatic backups are on. First backup saved." }); }
+    refresh();
+  };
+  const now = async () => { setBusy(true); const r = await api.backupNow(); setBusy(false); setMsg(r.error ? { ok: false, text: r.error } : { ok: true, text: "Backup saved." }); refresh(); };
+  const restore = async b => {
+    try {
+      const d = JSON.parse(await api.backupRead(b.path));
+      if (!Array.isArray(d.transactions)) throw new Error("That isn't a Budget Assistant backup.");
+      if (await ask(`Go back to your ${b.kind} backup from ${b.stamp}?\n\nIt has ${summarize(d)}.\n\nEverything changes back to exactly that, on every device (anything added since is removed). Tip: click "Back up now" first so you can undo this.`, { ok: "Restore this backup", danger: true })) {
+        onRestore(d); setMsg({ ok: true, text: `Restored the backup from ${b.stamp}.` });
+      }
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+  };
+  const list = st?.list || [];
+  const when = s => s.length === 4 ? s : s.length === 7 ? new Date(`${s}-01T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : new Date(`${s}T12:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  return (
+    <div style={{ marginTop: 14, display: "grid", gap: 10, borderTop: `1px solid ${C.border}`, paddingTop: 14 }}>
+      <div className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 600, cursor: "pointer", flex: 1, minWidth: 220 }}>
+          <input type="checkbox" checked={on} disabled={busy} onChange={toggle} /> Automatic weekly backups on this computer
+        </label>
+        <Button small disabled={busy} onClick={now}>{busy ? "Saving…" : "Back up now"}</Button>
+        <Button small kind="ghost" onClick={() => api.backupOpenFolder()}>Open backups folder</Button>
+      </div>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
+        {on ? "Once a week when the app opens, a copy of everything is saved. Keeps the last 5 weekly, 12 monthly, and one per year." : "Turn this on on your main computer only: every device has the same synced data, so one computer saving backups is enough."}
+        {st?.root && <> Folder: <code style={{ fontFamily: MONO }}>{st.root}</code></>}
+      </div>
+      {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
+      {list.length > 0 && (
+        <div style={{ display: "grid", gap: 4 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: C.muted }}>Your backups ({list.length})</div>
+          {list.slice(0, showAll ? list.length : 4).map(b => (
+            <div key={b.path} className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <span style={{ width: 66, fontSize: 11, color: C.muted, textTransform: "uppercase" }}>{b.kind}</span>
+              <span style={{ flex: 1, minWidth: 0 }}>{when(b.stamp)}</span>
+              <span style={{ fontSize: 11, color: C.muted, fontFamily: MONO }}>{Math.max(1, Math.round(b.size / 1024))} KB</span>
+              <Button small kind="ghost" onClick={() => restore(b)}>Restore</Button>
+            </div>
+          ))}
+          {list.length > 4 && <Button small kind="ghost" style={{ justifySelf: "start", color: C.accent }} onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${list.length}`}</Button>}
+        </div>
+      )}
+    </div>
   );
 }
 

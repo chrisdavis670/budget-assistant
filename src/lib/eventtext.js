@@ -40,6 +40,10 @@ export function eventText(e) {
       description = `Today: ${e.full || e.title}\n\n1. Skim the chapter headings (2 min)\n2. Read with a pen; mark 1–2 ideas (20 min)\n3. 3-line recap: the idea, why it matters, how you'll use it\n\nTell Claude "I finished today's reading" with your recap, or check it off in the app.${e.recap?.idea ? `\n\nYour recap: ${e.recap.idea}` : ""}`;
     }
     if (!e.done) remind = [0];
+  } else if (e.kind === "week") {
+    summary = `🗓️ ${e.title}`; colorId = "9";
+    description = e.full || "";
+    remind = [0];
   } else if (e.kind === "closing") {
     summary = `🧾 ${e.title}`; colorId = "3";
     description = "Purchases after today go on next month's statement. Paying the balance down before today lowers the balance that gets reported to credit bureaus.";

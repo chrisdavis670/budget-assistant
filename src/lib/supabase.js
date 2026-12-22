@@ -207,6 +207,18 @@ export const TABLES = {
     toRow: e => ({ id: e.id, date: e.date, done: !!e.done, main: e.main || null, side: e.side || null, recap: e.recap || null, note: e.note || null, updated_at: e.updatedAt }),
     fromRow: r => ({ id: r.id, date: r.date, done: !!r.done, ...(r.main ? { main: r.main } : {}), ...(r.side ? { side: r.side } : {}), ...(r.recap ? { recap: r.recap } : {}), note: r.note || "", updatedAt: r.updated_at }),
   },
+  savingsGoals: {
+    table: "savings_goals",
+    toRow: g => ({ id: g.id, name: g.name, target: num(g.target) ?? 0, target_date: g.targetDate || null, source_type: g.sourceType || "manual", source: g.source || null,
+      start_date: g.startDate || null, starting_amount: num(g.startingAmount) ?? 0, position: int(g.position) ?? 0, done_at: g.doneAt || null, updated_at: g.updatedAt }),
+    fromRow: r => ({ id: r.id, name: r.name, target: Number(r.target), targetDate: r.target_date || "", sourceType: r.source_type || "manual", source: r.source || "",
+      startDate: r.start_date || "", startingAmount: Number(r.starting_amount) || 0, position: Number(r.position) || 0, doneAt: r.done_at || null, updatedAt: r.updated_at }),
+  },
+  billNotes: {
+    table: "bill_notes",
+    toRow: n => ({ id: n.id, merchant: n.merchant, status: n.status, amount: num(n.amount), checked_on: n.checkedOn || null, updated_at: n.updatedAt }),
+    fromRow: r => ({ id: r.id, merchant: r.merchant, status: r.status, amount: r.amount == null ? null : Number(r.amount), checkedOn: r.checked_on || "", updatedAt: r.updated_at }),
+  },
   rules: {
     table: "category_rules",
     toRow: r => ({ id: r.id, match_type: r.match, pattern: r.pattern, category: r.category, updated_at: r.updatedAt }),

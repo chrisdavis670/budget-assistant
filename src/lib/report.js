@@ -94,7 +94,8 @@ export function findRecurring(transactions, ignore = []) {
     const latest = -byDate.at(-1).amount;
     const recent = byDate.slice(-3).map(t => -t.amount);
     const close = (a, b) => Math.abs(a - b) <= Math.max(2, b * 0.15);
-    const steady = recent.length >= 2 && (recent.every(a => close(a, latest)) || close(recent.at(-2), latest));
+    // …or the charges before it were steady and the price just changed (e.g. a phone bill going up)
+    const steady = recent.length >= 2 && (recent.every(a => close(a, latest)) || close(recent.at(-2), latest) || (recent.length >= 3 && close(recent[0], recent[1])));
     if (!steady) continue;
     const earlier = byDate.length > 1 ? -byDate.at(-2).amount : latest;
     out.push({

@@ -20,8 +20,11 @@ import { isPaid } from "../src/lib/eventtext.js";
 import { toICS } from "../src/lib/ics.js";
 import * as RD from "../src/lib/reading.js";
 import { codeMatches } from "../src/lib/recovery.js";
+import { weekAhead, weekText, weekEvent } from "../src/lib/week.js";
+import { goalProgress, STATUS_WORDS } from "../src/lib/goals.js";
+import { cancelledBills } from "../src/lib/bills.js";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const env = name => (globalThis.Deno ? Deno.env.get(name) : globalThis.process?.env?.[name]) || "";
 
 // ── Database (your Supabase project, read-only use) ──────────────────────────
@@ -63,9 +66,9 @@ async function findOwner(column, key, opts) {
 export async function loadData(owner, opts) {
   const uid = owner.user_id;
   const optional = t => allRows(t, uid, opts).catch(() => []); // reading tables may not exist yet
-  const [transactions, debts, budgets, categories, readingBooks, readingPlans, readingLog] = await Promise.all([
+  const [transactions, debts, budgets, categories, readingBooks, readingPlans, readingLog, savingsGoals, billNotes] = await Promise.all([
     allRows("transactions", uid, opts), allRows("debts", uid, opts), allRows("budgets", uid, opts), allRows("custom_categories", uid, opts),
-    optional("reading_books"), optional("reading_plans"), optional("reading_log"),
+    optional("reading_books"), optional("reading_plans"), optional("reading_log"), optional("savings_goals"), optional("bill_notes"),
   ]);
   return {
     transactions: transactions.map(TABLES.transactions.fromRow),
@@ -75,6 +78,8 @@ export async function loadData(owner, opts) {
     readingBooks: readingBooks.map(TABLES.readingBooks.fromRow),
     readingPlans: readingPlans.map(TABLES.readingPlans.fromRow),
     readingLog: readingLog.map(TABLES.readingLog.fromRow),
+    savingsGoals: savingsGoals.map(TABLES.savingsGoals.fromRow),
+    billNotes: billNotes.map(TABLES.billNotes.fromRow),
     userId: uid,
     prefs: owner.prefs || {},
   };
@@ -94,11 +99,23 @@ const r2 = n => Math.round(n * 100) / 100;
 
 // ── Calendar ─────────────────────────────────────────────────────────────────
 export function calendarFor(data, today) {
-  const p = data.prefs, kinds = { due: true, closing: true, payday: true, bill: true, reading: true, ...(p.kinds || {}) };
+  const p = data.prefs, kinds = { due: true, closing: true, payday: true, bill: true, reading: true, week: true, ...(p.kinds || {}) };
   const debts = data.debts.map(d => liveDebt(d, data.transactions));
-  return calendarEvents({ debts, transactions: data.transactions, start: iso(addDays(today, -62)), end: iso(addDays(today, 185)), today, ignorePayers: p.paydayIgnore || [], ignoreBills: p.billIgnore || [],
-    reading: { plans: data.readingPlans || [], books: data.readingBooks || [], log: data.readingLog || [] } })
-    .filter(e => kinds[e.kind] !== false && !(e.kind === "payday" && !e.expected) && !(p.hidePaid && e.kind === "due" && isPaid(e)));
+  const ignoreBills = [...(p.billIgnore || []), ...cancelledBills(data.transactions, data.billNotes || [])];
+  const events = calendarEvents({ debts, transactions: data.transactions, start: iso(addDays(today, -62)), end: iso(addDays(today, 185)), today, ignorePayers: p.paydayIgnore || [], ignoreBills,
+    reading: { plans: data.readingPlans || [], books: data.readingBooks || [], log: data.readingLog || [] } });
+  // Monday 8 AM "Week ahead" (today if it's Monday, otherwise the coming Monday)
+  if (kinds.week !== false) {
+    const monday = addDays(today, (8 - today.getDay()) % 7);
+    events.push(weekEvent(weekFor(data, monday), monday));
+  }
+  return events.filter(e => kinds[e.kind] !== false && !(e.kind === "payday" && !e.expected) && !(p.hidePaid && e.kind === "due" && isPaid(e)));
+}
+export function weekFor(data, today) {
+  const p = data.prefs;
+  return weekAhead({ debts: data.debts.map(d => liveDebt(d, data.transactions)), transactions: data.transactions, budgets: data.budgets, billNotes: data.billNotes || [],
+    billIgnore: p.billIgnore || [], paydayIgnore: p.paydayIgnore || [], goals: data.savingsGoals || [],
+    reading: { plans: data.readingPlans || [], books: data.readingBooks || [], log: data.readingLog || [] }, today });
 }
 
 // ── What Claude can ask ──────────────────────────────────────────────────────
@@ -117,6 +134,16 @@ export const TOOLS = [
     name: "get_upcoming",
     description: "What's coming up: debt due dates (with paid / not paid), card statement closing dates, expected paydays and recurring bills, plus how much is still due before the next payday. Use for 'what's due this week', 'when do I get paid', 'what bills are coming'.",
     inputSchema: { type: "object", properties: { days: { type: "number", description: "How many days ahead (default 14, max 90)" } } },
+  },
+  {
+    name: "get_week_ahead",
+    description: "The week ahead in one summary: bills and due dates for today + the next 6 days (paid or not), paydays, what's still owed before the next payday, budgets close to their limit, bill changes (price went up, new recurring charges, bills that didn't show up), this week's reading and savings goals. Use for 'what does my week look like', 'weekly briefing', 'anything I should know this week'.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_savings_goals",
+    description: "Savings goals: each goal's target, amount saved so far, percent, target date, how much per month is needed to stay on track, and whether it's on track.",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "get_debts",
@@ -226,11 +253,24 @@ export function runTool(name, args = {}, data, today) {
     return { text: lines.join("\n"), data: { period, income: s.income, spending: s.spending, saved: s.saved, leftover: s.leftover, savingsRate: s.savingsRate, previous: { income: prev.income, spending: prev.spending }, categories: cats, topMerchants: s.topMerchants.slice(0, 8), dataThrough } };
   }
 
+  if (name === "get_week_ahead") {
+    const w = weekFor(data, today);
+    return { text: weekText(w), data: { start: w.start, end: w.end, owedThisWeek: w.owedThisWeek, unpaid: w.unpaid.map(e => ({ date: e.date, title: e.title, amount: e.amount, status: e.status })), paydays: w.paydays.map(e => ({ date: e.date, amount: e.amount })), beforePayday: w.beforePayday.total, budgets: w.budgets, alerts: w.alerts.map(a => ({ kind: a.kind, merchant: a.merchant, amount: a.amount, usual: a.usual, text: a.text })), dataThrough: w.dataThrough } };
+  }
+
+  if (name === "get_savings_goals") {
+    const goals = (data.savingsGoals || []).filter(g => !g.doneAt).sort((a, b) => a.position - b.position);
+    if (!goals.length) return { text: "No savings goals set up yet. They're added on the Dashboard in the Budget Assistant app.", data: { goals: [] } };
+    const rows = goals.map(g => ({ g, p: goalProgress(g, tx, today) }));
+    const lines = rows.map(({ g, p }) => `- ${g.name}: ${$(p.saved)} of ${$(g.target)} (${p.pct}%)${g.targetDate ? ` · target ${fmtDay(g.targetDate)}` : ""}${p.perMonth ? ` · ${$(p.perMonth)}/month needed` : ""}${p.recentMonthly ? ` · lately about ${$(p.recentMonthly)}/month` : ""}${STATUS_WORDS[p.status] ? ` · ${STATUS_WORDS[p.status]}` : ""}`);
+    return { text: ["Savings goals:", ...lines, note].join("\n"), data: { goals: rows.map(({ g, p }) => ({ name: g.name, target: g.target, targetDate: g.targetDate || null, ...p })) } };
+  }
+
   if (name === "get_upcoming") {
     const days = Math.min(90, Math.max(1, Number(args.days) || 14));
     const debts = data.debts.map(d => liveDebt(d, tx));
     const p = data.prefs;
-    const evs = calendarEvents({ debts, transactions: tx, start: iso(today), end: iso(addDays(today, Math.max(days, 45))), today, ignorePayers: p.paydayIgnore || [], ignoreBills: p.billIgnore || [] })
+    const evs = calendarEvents({ debts, transactions: tx, start: iso(today), end: iso(addDays(today, Math.max(days, 45))), today, ignorePayers: p.paydayIgnore || [], ignoreBills: [...(p.billIgnore || []), ...cancelledBills(tx, data.billNotes || [])] })
       .filter(e => !(e.kind === "payday" && !e.expected));
     const soon = untilNextPayday(evs, today);
     const list = evs.filter(e => e.date <= iso(addDays(today, days)));

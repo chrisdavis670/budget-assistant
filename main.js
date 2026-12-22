@@ -86,6 +86,8 @@ ipcMain.handle('update-install', () => { if (updater && updateState.state === 'r
 app.whenReady().then(() => {
   createWindow();
   setupUpdates();
+  setTimeout(() => autoBackup(), 20000);
+  setInterval(() => autoBackup(), 6 * 60 * 60 * 1000);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
@@ -104,6 +106,23 @@ function writeJSON(file, obj) {
   fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
   fs.renameSync(tmp, file);
 }
+
+// ── Automatic backups (see backups.cjs) ─────────────────────────────────────
+// On only where you turn it on (Settings → Your data), so just your main PC makes them.
+const backups = require('./backups.cjs');
+const backupRoot = () => (readJSON(SETTINGS_FILE) || {}).backupFolder || path.join(app.getPath('home'), 'Budget Assistant', 'Backups');
+let lastBackup = null;
+function autoBackup(force = false) {
+  const s = readJSON(SETTINGS_FILE) || {};
+  if (!force && !s.autoBackup) return { made: false, reason: 'off' };
+  try { lastBackup = { ...backups.runBackup({ root: backupRoot(), dataFile: DATA_FILE, force }), at: new Date().toISOString() }; }
+  catch (e) { lastBackup = { made: false, error: e.message, at: new Date().toISOString() }; }
+  return lastBackup;
+}
+ipcMain.handle('backup-status', () => ({ root: backupRoot(), last: lastBackup, list: backups.listBackups(backupRoot()) }));
+ipcMain.handle('backup-now', () => autoBackup(true));
+ipcMain.handle('backup-read', (_, file) => backups.readBackup(backupRoot(), file));
+ipcMain.handle('backup-open-folder', () => { fs.mkdirSync(backupRoot(), { recursive: true }); return shell.openPath(backupRoot()); });
 
 ipcMain.handle('data-get', () => readJSON(DATA_FILE));
 ipcMain.handle('data-set', (_, data) => { writeJSON(DATA_FILE, data); return true; });

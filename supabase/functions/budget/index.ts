@@ -138,6 +138,40 @@ var TABLES = {
     toRow: (e) => ({ id: e.id, date: e.date, done: !!e.done, main: e.main || null, side: e.side || null, recap: e.recap || null, note: e.note || null, updated_at: e.updatedAt }),
     fromRow: (r) => ({ id: r.id, date: r.date, done: !!r.done, ...r.main ? { main: r.main } : {}, ...r.side ? { side: r.side } : {}, ...r.recap ? { recap: r.recap } : {}, note: r.note || "", updatedAt: r.updated_at })
   },
+  savingsGoals: {
+    table: "savings_goals",
+    toRow: (g) => ({
+      id: g.id,
+      name: g.name,
+      target: num(g.target) ?? 0,
+      target_date: g.targetDate || null,
+      source_type: g.sourceType || "manual",
+      source: g.source || null,
+      start_date: g.startDate || null,
+      starting_amount: num(g.startingAmount) ?? 0,
+      position: int(g.position) ?? 0,
+      done_at: g.doneAt || null,
+      updated_at: g.updatedAt
+    }),
+    fromRow: (r) => ({
+      id: r.id,
+      name: r.name,
+      target: Number(r.target),
+      targetDate: r.target_date || "",
+      sourceType: r.source_type || "manual",
+      source: r.source || "",
+      startDate: r.start_date || "",
+      startingAmount: Number(r.starting_amount) || 0,
+      position: Number(r.position) || 0,
+      doneAt: r.done_at || null,
+      updatedAt: r.updated_at
+    })
+  },
+  billNotes: {
+    table: "bill_notes",
+    toRow: (n) => ({ id: n.id, merchant: n.merchant, status: n.status, amount: num(n.amount), checked_on: n.checkedOn || null, updated_at: n.updatedAt }),
+    fromRow: (r) => ({ id: r.id, merchant: r.merchant, status: r.status, amount: r.amount == null ? null : Number(r.amount), checkedOn: r.checked_on || "", updatedAt: r.updated_at })
+  },
   rules: {
     table: "category_rules",
     toRow: (r) => ({ id: r.id, match_type: r.match, pattern: r.pattern, category: r.category, updated_at: r.updatedAt }),
@@ -245,6 +279,9 @@ function isSpending(t) {
 function isIncome(t) {
   return t.amount > 0 && categoryKind(t.category) === "income";
 }
+function monthSummary(transactions, ym) {
+  return { ...summarize(transactions.filter((t) => monthOf(t.date) === ym)), month: ym };
+}
 function summarize(txs) {
   const income = r2(txs.filter(isIncome).reduce((s, t) => s + t.amount, 0));
   const byCategory = {};
@@ -297,7 +334,7 @@ function findRecurring(transactions, ignore = []) {
     const latest = -byDate.at(-1).amount;
     const recent = byDate.slice(-3).map((t) => -t.amount);
     const close = (a, b) => Math.abs(a - b) <= Math.max(2, b * 0.15);
-    const steady = recent.length >= 2 && (recent.every((a) => close(a, latest)) || close(recent.at(-2), latest));
+    const steady = recent.length >= 2 && (recent.every((a) => close(a, latest)) || close(recent.at(-2), latest) || recent.length >= 3 && close(recent[0], recent[1]));
     if (!steady) continue;
     const earlier = byDate.length > 1 ? -byDate.at(-2).amount : latest;
     out.push({
@@ -472,7 +509,7 @@ function paymentsFor(debt, transactions, allDebts = []) {
   return { payments: out.map((t) => ({ date: t.date, amount: -t.amount })), source: out.length ? "bank" : "none", dataFrom: bankDates[0] || null, dataThrough: bankDates.at(-1) || null };
 }
 function paymentHistory(debt, transactions, today = /* @__PURE__ */ new Date(), n = 6, allDebts = []) {
-  const { payments, source, dataFrom, dataThrough, shared } = paymentsFor(debt, transactions, allDebts);
+  const { payments, source, dataFrom, dataThrough: dataThrough2, shared } = paymentsFor(debt, transactions, allDebts);
   const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const todayIso = iso2(t0);
   const cycles = [];
@@ -503,7 +540,7 @@ function paymentHistory(debt, transactions, today = /* @__PURE__ */ new Date(), 
     }
     if (c.due > todayIso) return { ...base, status: "upcoming" };
     if (c.due === todayIso) return { ...base, status: "due-today" };
-    if (!dataThrough || dataThrough < c.due || !dataFrom || dataFrom > c.prevDue) return { ...base, status: "no-data" };
+    if (!dataThrough2 || dataThrough2 < c.due || !dataFrom || dataFrom > c.prevDue) return { ...base, status: "no-data" };
     return { ...base, status: "missed" };
   });
   const zero = debt.balance !== "" && debt.balance != null && Number(debt.balance) === 0;
@@ -513,7 +550,7 @@ function paymentHistory(debt, transactions, today = /* @__PURE__ */ new Date(), 
   const history = results.slice(0, n);
   const current = history.at(-1);
   const next = results.at(-1);
-  return { history, current, next, dataThrough, source, shared, hasDueDay: !!Number(debt.dueDay) };
+  return { history, current, next, dataThrough: dataThrough2, source, shared, hasDueDay: !!Number(debt.dueDay) };
 }
 var STATUS_TEXT = {
   paid: "Paid",
@@ -613,7 +650,7 @@ function segLabel(seg, books, { short = false } = {}) {
   return `${name} ${p1 === p2 ? `p. ${p1}` : `pp. ${p1}\u2013${p2}`}`;
 }
 var shortTitle = (t) => String(t).replace(/^The /, "").split(/[:(]/)[0].trim();
-var dayLabel = (day, books, opts) => [...day.main, ...day.side].map((s) => segLabel(s, books, opts)).join(" \xB7 ");
+var dayLabel = (day2, books, opts) => [...day2.main, ...day2.side].map((s) => segLabel(s, books, opts)).join(" \xB7 ");
 function trackDone(plan, books, pos, track) {
   return planBooks(books, plan.year, track).reduce((s, b) => s + Math.min(bookLength(b), pos[b.id] || 0), 0);
 }
@@ -812,8 +849,8 @@ function findPaydays(transactions, ignore = []) {
 function commonDays(dates) {
   const count = {};
   for (const d of dates) {
-    const day = Math.min(parse4(d).getDate(), 28) <= 3 ? 1 : parse4(d).getDate() >= 28 ? 31 : parse4(d).getDate();
-    count[day] = (count[day] || 0) + 1;
+    const day2 = Math.min(parse4(d).getDate(), 28) <= 3 ? 1 : parse4(d).getDate() >= 28 ? 31 : parse4(d).getDate();
+    count[day2] = (count[day2] || 0) + 1;
   }
   return Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([d]) => Number(d)).sort((a, b) => a - b);
 }
@@ -829,8 +866,8 @@ function paydayDates(p, start, end) {
     while (iso4(d) < start) d = addDays4(d, p.every);
     for (; iso4(d) <= end; d = addDays4(d, p.every)) if (iso4(d) > p.last) out.push(iso4(d));
   } else {
-    for (const { year, month0 } of monthsIn(start, end)) for (const day of p.days) {
-      const d = dueDateIn(year, month0, day);
+    for (const { year, month0 } of monthsIn(start, end)) for (const day2 of p.days) {
+      const d = dueDateIn(year, month0, day2);
       const s = iso4(d);
       if (s >= start && s <= end && s > p.last) out.push(s);
     }
@@ -842,10 +879,10 @@ function upcomingBills(transactions, today = /* @__PURE__ */ new Date(), ignore 
   return findRecurring(transactions, ignore).filter((r) => r.lastDate >= cutoff && r.category !== "Debt Payments");
 }
 function billDates(b, start, end) {
-  const day = parse4(b.lastDate).getDate();
+  const day2 = parse4(b.lastDate).getDate();
   const out = [];
   for (const { year, month0 } of monthsIn(start, end)) {
-    const s = iso4(dueDateIn(year, month0, day));
+    const s = iso4(dueDateIn(year, month0, day2));
     if (s >= start && s <= end && daysBetween(b.lastDate, s) >= 20) out.push(s);
   }
   return out;
@@ -932,8 +969,8 @@ function readingEvents({ plans = [], books = [], log = [] }, start, end) {
     }
     for (let x = parse4(start > plan.start ? start : plan.start); iso4(x) <= (end < plan.end ? end : plan.end); x = addDays4(x, 1)) {
       if (x.getDay() !== 0) continue;
-      const day = iso4(x), st = done.get(day);
-      out.push({ id: `review-${day}`, date: day, kind: "reading", review: true, time, minutes: 15, title: "Weekly reading review", done: !!st, note: st?.note || "" });
+      const day2 = iso4(x), st = done.get(day2);
+      out.push({ id: `review-${day2}`, date: day2, kind: "reading", review: true, time, minutes: 15, title: "Weekly reading review", done: !!st, note: st?.note || "" });
     }
   }
   return out;
@@ -1098,6 +1135,11 @@ Tell Claude "I finished today's reading" with your recap, or check it off in the
 Your recap: ${e.recap.idea}` : ""}`;
     }
     if (!e.done) remind = [0];
+  } else if (e.kind === "week") {
+    summary = `\u{1F5D3}\uFE0F ${e.title}`;
+    colorId = "9";
+    description = e.full || "";
+    remind = [0];
   } else if (e.kind === "closing") {
     summary = `\u{1F9FE} ${e.title}`;
     colorId = "3";
@@ -1199,8 +1241,247 @@ async function codeMatches(code, row) {
   return diff === 0;
 }
 
+// src/lib/bills.js
+var pad6 = (n) => String(n).padStart(2, "0");
+var iso5 = (d) => `${d.getFullYear()}-${pad6(d.getMonth() + 1)}-${pad6(d.getDate())}`;
+var parse5 = (s) => {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+var addDays5 = (s, n) => {
+  const d = parse5(s);
+  d.setDate(d.getDate() + n);
+  return iso5(d);
+};
+var r24 = (n) => Math.round(n * 100) / 100;
+var nice = (s) => parse5(s).toLocaleDateString("en-US", { month: "short", day: "numeric", ...s.slice(0, 4) !== String((/* @__PURE__ */ new Date()).getFullYear()) ? { year: "numeric" } : {} });
+var median2 = (a) => {
+  const s = [...a].sort((x, y) => x - y);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+function nextMonthSameDay(s) {
+  const d = parse5(s), day2 = d.getDate();
+  const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  const last = new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate();
+  return iso5(new Date(n.getFullYear(), n.getMonth(), Math.min(day2, last)));
+}
+var dataThrough = (transactions) => transactions.reduce((m, t) => t.date > m ? t.date : m, "");
+function cancelledBills(transactions, notes = []) {
+  const last = {};
+  for (const t of transactions.filter(isSpending)) {
+    const k = merchantKey(t.description);
+    if (k && (!last[k] || t.date > last[k])) last[k] = t.date;
+  }
+  return notes.filter((n) => n.status === "cancelled" && !(last[n.merchant] > (n.checkedOn || ""))).map((n) => n.merchant);
+}
+function billAlerts({ transactions = [], ignoreBills = [], notes = [] } = {}) {
+  const through = dataThrough(transactions);
+  if (!through) return [];
+  const byNote = new Map(notes.map((n) => [n.merchant, n]));
+  const cancelled = new Set(cancelledBills(transactions, notes));
+  const recurring = findRecurring(transactions, ignoreBills).filter((r) => r.category !== "Debt Payments" && !cancelled.has(r.merchant));
+  const charges = {};
+  for (const t of transactions.filter(isSpending)) {
+    const k = merchantKey(t.description);
+    if (k) (charges[k] = charges[k] || []).push(t);
+  }
+  const out = [];
+  const monthOf2 = (d) => d.slice(0, 7);
+  const seen = new Set(recurring.map((r) => r.merchant));
+  const skip = /* @__PURE__ */ new Set([...ignoreBills, ...cancelled]);
+  for (const [merchant, all] of Object.entries(charges)) {
+    if (skip.has(merchant)) continue;
+    const list = [...all].sort((a, b) => a.date.localeCompare(b.date));
+    const last = list.at(-1), before = list.slice(0, -1).slice(-6).map((t) => -t.amount);
+    if (before.length < 2 || new Set(list.slice(0, -1).map((t) => monthOf2(t.date))).size < 2) continue;
+    if (last.category === "Debt Payments" || last.date < addDays5(through, -45)) continue;
+    const usual = r24(median2(before));
+    if (!before.every((a) => Math.abs(a - usual) <= Math.max(2, usual * 0.15))) continue;
+    const latest = r24(-last.amount), diff = r24(latest - usual);
+    const note = byNote.get(merchant);
+    const accepted = note && note.status === "price" && Math.abs((note.amount || 0) - latest) < 0.01;
+    if (accepted || Math.abs(diff) < 5 || Math.abs(diff) < usual * 0.1) continue;
+    seen.add(merchant);
+    out.push({
+      id: `${diff > 0 ? "up" : "down"}:${merchant}`,
+      kind: diff > 0 ? "up" : "down",
+      tone: diff > 0 ? "warn" : "good",
+      merchant,
+      category: last.category,
+      amount: latest,
+      usual,
+      diff,
+      date: last.date,
+      text: diff > 0 ? `${merchant} went up to $${latest.toFixed(2)} (usually about $${usual.toFixed(2)}, +$${diff.toFixed(2)}).` : `${merchant} went down to $${latest.toFixed(2)} (usually about $${usual.toFixed(2)}).`
+    });
+  }
+  for (const r of recurring) {
+    const list = (charges[r.merchant] || []).sort((a, b) => a.date.localeCompare(b.date));
+    const note = byNote.get(r.merchant);
+    const latest = r.amount;
+    const first = list[0]?.date;
+    if (first && first >= addDays5(through, -70) && !(note && (note.status === "active" || note.status === "price"))) {
+      out.push({
+        id: `new:${r.merchant}`,
+        kind: "new",
+        tone: "info",
+        merchant: r.merchant,
+        category: r.category,
+        amount: latest,
+        date: first,
+        text: `New recurring charge: ${r.merchant}, about $${latest.toFixed(2)} a month (since ${nice(first)}).`
+      });
+    }
+    const expected = nextMonthSameDay(r.lastDate);
+    const okUntil = note?.status === "active" ? note.checkedOn || "" : "";
+    if (addDays5(expected, 10) <= through && okUntil < expected) {
+      out.push({
+        id: `missing:${r.merchant}`,
+        kind: "missing",
+        tone: "warn",
+        merchant: r.merchant,
+        category: r.category,
+        amount: latest,
+        date: expected,
+        text: `${r.merchant} (about $${latest.toFixed(2)}) usually charges around the ${parse5(r.lastDate).getDate()}${ordinal(parse5(r.lastDate).getDate())} but hasn't shown up since ${nice(r.lastDate)}. Did you cancel it?`
+      });
+    }
+  }
+  const order = { missing: 0, up: 1, new: 2, down: 3 };
+  return out.sort((a, b) => order[a.kind] - order[b.kind] || b.amount - a.amount);
+}
+var ordinal = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th";
+
+// src/lib/goals.js
+var pad7 = (n) => String(n).padStart(2, "0");
+var iso6 = (d) => `${d.getFullYear()}-${pad7(d.getMonth() + 1)}-${pad7(d.getDate())}`;
+var r25 = (n) => Math.round(n * 100) / 100;
+function contributions(goal, transactions) {
+  const from = goal.startDate || "0000-00-00";
+  if (goal.sourceType === "category") return transactions.filter((t) => t.category === goal.source && t.date >= from).map((t) => ({ date: t.date, amount: -t.amount }));
+  if (goal.sourceType === "account") return transactions.filter((t) => (t.account || "") === goal.source && t.date >= from).map((t) => ({ date: t.date, amount: t.amount }));
+  return [];
+}
+function goalProgress(goal, transactions = [], today = /* @__PURE__ */ new Date()) {
+  const target = Number(goal.target) || 0;
+  const list = contributions(goal, transactions);
+  const saved = r25((Number(goal.startingAmount) || 0) + list.reduce((s, c) => s + c.amount, 0));
+  const pct = target > 0 ? Math.max(0, Math.min(100, Math.round(saved / target * 100))) : 0;
+  const remaining = r25(Math.max(0, target - saved));
+  const t = new Date(today.getFullYear(), today.getMonth(), 1);
+  const from3 = iso6(new Date(t.getFullYear(), t.getMonth() - 3, 1)), to3 = iso6(new Date(t.getFullYear(), t.getMonth(), 0));
+  const recentMonthly = r25(list.filter((c) => c.date >= from3 && c.date <= to3).reduce((s, c) => s + c.amount, 0) / 3);
+  let monthsLeft = null, perMonth = null;
+  if (goal.targetDate) {
+    const [y, m] = goal.targetDate.split("-").map(Number);
+    monthsLeft = Math.max(0, (y - today.getFullYear()) * 12 + (m - 1 - today.getMonth()));
+    perMonth = remaining > 0 ? r25(remaining / Math.max(1, monthsLeft)) : 0;
+  }
+  const status = remaining <= 0 ? "done" : goal.sourceType === "manual" ? perMonth != null ? "set" : "no-date" : perMonth == null ? "no-date" : recentMonthly >= perMonth * 0.95 ? "on-track" : "behind";
+  return { saved, pct, remaining, recentMonthly, monthsLeft, perMonth, status };
+}
+var STATUS_WORDS = { done: "Reached \u{1F389}", "on-track": "On track", behind: "Behind", "no-date": "No target date", set: "" };
+
+// src/lib/week.js
+var addDays6 = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+var money2 = (n) => `$${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+var day = (s) => parse4(s).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+function weekAhead({ debts = [], transactions = [], budgets = [], billNotes = [], billIgnore = [], paydayIgnore = [], reading = null, goals = [], today = /* @__PURE__ */ new Date() } = {}) {
+  const start = iso4(today), end = iso4(addDays6(today, 6));
+  const ignoreBills = [...billIgnore, ...cancelledBills(transactions, billNotes)];
+  const base = { debts, transactions, today, ignorePayers: paydayIgnore, ignoreBills };
+  const events = calendarEvents({ ...base, start, end, reading });
+  const ahead = calendarEvents({ ...base, start, end: iso4(addDays6(today, 45)) });
+  const beforePayday = untilNextPayday(ahead, today);
+  const payments = events.filter((e) => e.kind === "due" || e.kind === "bill");
+  const paydays = events.filter((e) => e.kind === "payday" && e.expected);
+  const readingDays = events.filter((e) => e.kind === "reading");
+  const unpaid = payments.filter((e) => e.kind === "bill" || ["upcoming", "due-today", "partial", "no-data", "missed"].includes(e.status));
+  const ym = start.slice(0, 7);
+  const spent = monthSummary(transactions, ym).categories;
+  const budgetFlags = budgets.map((b) => {
+    const limit = Number(b.monthlyLimit) || 0;
+    const s = spent.find((c) => c.category === b.category)?.spent || 0;
+    return { category: b.category, spent: s, limit, pct: limit ? Math.round(s / limit * 100) : 0 };
+  }).filter((b) => b.limit > 0 && b.pct >= 85).sort((a, b) => b.pct - a.pct);
+  const through = dataThrough(transactions);
+  const staleDays = through ? Math.round((parse4(start) - parse4(through)) / 864e5) : null;
+  const goalList = goals.filter((g) => !g.doneAt).map((g) => ({ goal: g, ...goalProgress(g, transactions, today) }));
+  return {
+    start,
+    end,
+    payments,
+    unpaid,
+    paydays,
+    readingDays,
+    owedThisWeek: Math.round(unpaid.reduce((s, e) => s + (e.kind === "due" && e.status === "partial" ? Math.max(0, (e.amount || 0) - (e.paid || 0)) : e.amount || 0), 0) * 100) / 100,
+    beforePayday: { next: beforePayday.next, total: beforePayday.total, until: beforePayday.until },
+    budgets: budgetFlags,
+    alerts: billAlerts({ transactions, ignoreBills: billIgnore, notes: billNotes }),
+    goals: goalList,
+    dataThrough: through || null,
+    stale: staleDays != null && staleDays > 7,
+    staleDays
+  };
+}
+function weekText(w) {
+  const L = [];
+  L.push(`Week of ${day(w.start)} \u2013 ${day(w.end)}`);
+  L.push("");
+  if (w.unpaid.length) {
+    L.push(`TO PAY (${money2(w.owedThisWeek)}):`);
+    for (const e of w.unpaid) L.push(`\u2022 ${day(e.date)}: ${e.title}${e.amount ? ` ${money2(e.amount)}` : ""}${e.kind === "due" && e.status === "partial" ? " (partly paid)" : ""}`);
+  } else L.push("TO PAY: nothing due this week.");
+  const paid = w.payments.filter((e) => e.kind === "due" && ["paid", "late"].includes(e.status));
+  if (paid.length) L.push(`Already paid: ${paid.map((e) => e.title.replace(/ due$/, "")).join(", ")}.`);
+  L.push("");
+  if (w.paydays.length) L.push(`PAYDAY: ${w.paydays.map((e) => `${day(e.date)} ~${money2(Math.round(e.amount || 0))}`).join(", ")}`);
+  if (w.beforePayday.next) L.push(`Still to pay before your next payday (${day(w.beforePayday.next.date)}): ${money2(w.beforePayday.total)}`);
+  if (w.budgets.length) {
+    L.push("");
+    L.push("BUDGETS TO WATCH:");
+    for (const b of w.budgets) L.push(`\u2022 ${b.category}: ${money2(b.spent)} of ${money2(b.limit)} (${b.pct}%)`);
+  }
+  const alerts = w.alerts.filter((a) => a.kind !== "down");
+  if (alerts.length) {
+    L.push("");
+    L.push("BILL CHANGES:");
+    for (const a of alerts) L.push(`\u2022 ${a.text}`);
+  }
+  const read = w.readingDays.filter((e) => !e.review);
+  if (read.length) {
+    L.push("");
+    L.push(`READING (${read.length} day${read.length === 1 ? "" : "s"}${w.readingDays.some((e) => e.review) ? " + Sunday review" : ""}):`);
+    for (const e of read) L.push(`\u2022 ${day(e.date)}: ${e.full || e.title}${e.done ? " \u2713" : ""}`);
+  }
+  if (w.goals.length) {
+    L.push("");
+    L.push("SAVINGS GOALS:");
+    for (const g of w.goals) L.push(`\u2022 ${g.goal.name}: ${money2(g.saved)} of ${money2(g.goal.target)} (${g.pct}%)${g.perMonth ? `, ${money2(g.perMonth)}/month to stay on track` : ""}`);
+  }
+  if (w.stale) {
+    L.push("");
+    L.push(`Note: your bank data only runs through ${day(w.dataThrough)}. Import new statements so paid/not paid is accurate.`);
+  }
+  return L.join("\n");
+}
+function weekEvent(w, today = /* @__PURE__ */ new Date(), text = weekText(w)) {
+  const d = parse4(iso4(today));
+  const monday = addDays6(d, (8 - d.getDay()) % 7);
+  return {
+    id: `week-${iso4(monday)}`,
+    date: iso4(monday),
+    kind: "week",
+    time: "08:00",
+    minutes: 15,
+    title: `Week ahead: ${w.unpaid.length ? `${money2(w.owedThisWeek)} to pay` : "nothing due"}`,
+    full: text
+  };
+}
+
 // server/phone.js
-var VERSION = "1.1.0";
+var VERSION = "1.2.0";
 var env = (name) => (globalThis.Deno ? Deno.env.get(name) : globalThis.process?.env?.[name]) || "";
 function dbKey() {
   try {
@@ -1243,14 +1524,16 @@ async function findOwner(column, key, opts) {
 async function loadData(owner, opts) {
   const uid = owner.user_id;
   const optional = (t) => allRows(t, uid, opts).catch(() => []);
-  const [transactions, debts, budgets, categories, readingBooks, readingPlans, readingLog] = await Promise.all([
+  const [transactions, debts, budgets, categories, readingBooks, readingPlans, readingLog, savingsGoals, billNotes] = await Promise.all([
     allRows("transactions", uid, opts),
     allRows("debts", uid, opts),
     allRows("budgets", uid, opts),
     allRows("custom_categories", uid, opts),
     optional("reading_books"),
     optional("reading_plans"),
-    optional("reading_log")
+    optional("reading_log"),
+    optional("savings_goals"),
+    optional("bill_notes")
   ]);
   return {
     transactions: transactions.map(TABLES.transactions.fromRow),
@@ -1260,6 +1543,8 @@ async function loadData(owner, opts) {
     readingBooks: readingBooks.map(TABLES.readingBooks.fromRow),
     readingPlans: readingPlans.map(TABLES.readingPlans.fromRow),
     readingLog: readingLog.map(TABLES.readingLog.fromRow),
+    savingsGoals: savingsGoals.map(TABLES.savingsGoals.fromRow),
+    billNotes: billNotes.map(TABLES.billNotes.fromRow),
     userId: uid,
     prefs: owner.prefs || {}
   };
@@ -1274,23 +1559,43 @@ function todayIn(tz) {
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   }
 }
-var iso5 = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-var addDays5 = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+var iso7 = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+var addDays7 = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 var $ = (n, cents = true) => `${n < 0 ? "-" : ""}$${Math.abs(Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
-var r24 = (n) => Math.round(n * 100) / 100;
+var r26 = (n) => Math.round(n * 100) / 100;
 function calendarFor(data, today) {
-  const p = data.prefs, kinds = { due: true, closing: true, payday: true, bill: true, reading: true, ...p.kinds || {} };
+  const p = data.prefs, kinds = { due: true, closing: true, payday: true, bill: true, reading: true, week: true, ...p.kinds || {} };
   const debts = data.debts.map((d) => liveDebt(d, data.transactions));
-  return calendarEvents({
+  const ignoreBills = [...p.billIgnore || [], ...cancelledBills(data.transactions, data.billNotes || [])];
+  const events = calendarEvents({
     debts,
     transactions: data.transactions,
-    start: iso5(addDays5(today, -62)),
-    end: iso5(addDays5(today, 185)),
+    start: iso7(addDays7(today, -62)),
+    end: iso7(addDays7(today, 185)),
     today,
     ignorePayers: p.paydayIgnore || [],
-    ignoreBills: p.billIgnore || [],
+    ignoreBills,
     reading: { plans: data.readingPlans || [], books: data.readingBooks || [], log: data.readingLog || [] }
-  }).filter((e) => kinds[e.kind] !== false && !(e.kind === "payday" && !e.expected) && !(p.hidePaid && e.kind === "due" && isPaid(e)));
+  });
+  if (kinds.week !== false) {
+    const monday = addDays7(today, (8 - today.getDay()) % 7);
+    events.push(weekEvent(weekFor(data, monday), monday));
+  }
+  return events.filter((e) => kinds[e.kind] !== false && !(e.kind === "payday" && !e.expected) && !(p.hidePaid && e.kind === "due" && isPaid(e)));
+}
+function weekFor(data, today) {
+  const p = data.prefs;
+  return weekAhead({
+    debts: data.debts.map((d) => liveDebt(d, data.transactions)),
+    transactions: data.transactions,
+    budgets: data.budgets,
+    billNotes: data.billNotes || [],
+    billIgnore: p.billIgnore || [],
+    paydayIgnore: p.paydayIgnore || [],
+    goals: data.savingsGoals || [],
+    reading: { plans: data.readingPlans || [], books: data.readingBooks || [], log: data.readingLog || [] },
+    today
+  });
 }
 var PERIOD_HELP = `"this-month" (default), "last-month", "last-7", "last-30", "last-90", "this-quarter", "last-quarter", "ytd", "last-year", "last-12m", "all", a month like "2026-11", or give start/end dates (YYYY-MM-DD)`;
 var TOOLS = [
@@ -1308,6 +1613,16 @@ var TOOLS = [
     name: "get_upcoming",
     description: "What's coming up: debt due dates (with paid / not paid), card statement closing dates, expected paydays and recurring bills, plus how much is still due before the next payday. Use for 'what's due this week', 'when do I get paid', 'what bills are coming'.",
     inputSchema: { type: "object", properties: { days: { type: "number", description: "How many days ahead (default 14, max 90)" } } }
+  },
+  {
+    name: "get_week_ahead",
+    description: "The week ahead in one summary: bills and due dates for today + the next 6 days (paid or not), paydays, what's still owed before the next payday, budgets close to their limit, bill changes (price went up, new recurring charges, bills that didn't show up), this week's reading and savings goals. Use for 'what does my week look like', 'weekly briefing', 'anything I should know this week'.",
+    inputSchema: { type: "object", properties: {} }
+  },
+  {
+    name: "get_savings_goals",
+    description: "Savings goals: each goal's target, amount saved so far, percent, target date, how much per month is needed to stay on track, and whether it's on track.",
+    inputSchema: { type: "object", properties: {} }
   },
   {
     name: "get_debts",
@@ -1395,8 +1710,8 @@ var forAccount = (txs, account) => !account ? txs : txs.filter((t) => String(t.a
 function runTool(name, args = {}, data, today) {
   setCustomCategoryKinds(data.categories);
   const tx = data.transactions;
-  const dataThrough = tx.map((t) => t.date).sort().at(-1) || null;
-  const note = dataThrough ? `Imported data runs through ${fmtDay(dataThrough)}.` : "No transactions imported yet.";
+  const dataThrough2 = tx.map((t) => t.date).sort().at(-1) || null;
+  const note = dataThrough2 ? `Imported data runs through ${fmtDay(dataThrough2)}.` : "No transactions imported yet.";
   if (name === "get_overview") {
     const period = periodFrom(args, data, today);
     const txs = forAccount(tx, args.account);
@@ -1405,7 +1720,7 @@ function runTool(name, args = {}, data, today) {
     const scale = budgetScale(period);
     const budgetOf = (c) => {
       const b = data.budgets.find((x) => x.category === c);
-      return b ? r24(b.monthlyLimit * scale) : null;
+      return b ? r26(b.monthlyLimit * scale) : null;
     };
     const cats = s.categories.slice(0, 12).map((c) => ({ category: c.category, spent: c.spent, budget: budgetOf(c.category) }));
     const lines = [
@@ -1418,18 +1733,29 @@ function runTool(name, args = {}, data, today) {
       ...s.uncategorized ? [`${s.uncategorized} transaction(s) still Uncategorized.`] : [],
       note
     ];
-    return { text: lines.join("\n"), data: { period, income: s.income, spending: s.spending, saved: s.saved, leftover: s.leftover, savingsRate: s.savingsRate, previous: { income: prev.income, spending: prev.spending }, categories: cats, topMerchants: s.topMerchants.slice(0, 8), dataThrough } };
+    return { text: lines.join("\n"), data: { period, income: s.income, spending: s.spending, saved: s.saved, leftover: s.leftover, savingsRate: s.savingsRate, previous: { income: prev.income, spending: prev.spending }, categories: cats, topMerchants: s.topMerchants.slice(0, 8), dataThrough: dataThrough2 } };
+  }
+  if (name === "get_week_ahead") {
+    const w = weekFor(data, today);
+    return { text: weekText(w), data: { start: w.start, end: w.end, owedThisWeek: w.owedThisWeek, unpaid: w.unpaid.map((e) => ({ date: e.date, title: e.title, amount: e.amount, status: e.status })), paydays: w.paydays.map((e) => ({ date: e.date, amount: e.amount })), beforePayday: w.beforePayday.total, budgets: w.budgets, alerts: w.alerts.map((a) => ({ kind: a.kind, merchant: a.merchant, amount: a.amount, usual: a.usual, text: a.text })), dataThrough: w.dataThrough } };
+  }
+  if (name === "get_savings_goals") {
+    const goals = (data.savingsGoals || []).filter((g) => !g.doneAt).sort((a, b) => a.position - b.position);
+    if (!goals.length) return { text: "No savings goals set up yet. They're added on the Dashboard in the Budget Assistant app.", data: { goals: [] } };
+    const rows = goals.map((g) => ({ g, p: goalProgress(g, tx, today) }));
+    const lines = rows.map(({ g, p }) => `- ${g.name}: ${$(p.saved)} of ${$(g.target)} (${p.pct}%)${g.targetDate ? ` \xB7 target ${fmtDay(g.targetDate)}` : ""}${p.perMonth ? ` \xB7 ${$(p.perMonth)}/month needed` : ""}${p.recentMonthly ? ` \xB7 lately about ${$(p.recentMonthly)}/month` : ""}${STATUS_WORDS[p.status] ? ` \xB7 ${STATUS_WORDS[p.status]}` : ""}`);
+    return { text: ["Savings goals:", ...lines, note].join("\n"), data: { goals: rows.map(({ g, p }) => ({ name: g.name, target: g.target, targetDate: g.targetDate || null, ...p })) } };
   }
   if (name === "get_upcoming") {
     const days = Math.min(90, Math.max(1, Number(args.days) || 14));
     const debts = data.debts.map((d) => liveDebt(d, tx));
     const p = data.prefs;
-    const evs = calendarEvents({ debts, transactions: tx, start: iso5(today), end: iso5(addDays5(today, Math.max(days, 45))), today, ignorePayers: p.paydayIgnore || [], ignoreBills: p.billIgnore || [] }).filter((e) => !(e.kind === "payday" && !e.expected));
+    const evs = calendarEvents({ debts, transactions: tx, start: iso7(today), end: iso7(addDays7(today, Math.max(days, 45))), today, ignorePayers: p.paydayIgnore || [], ignoreBills: [...p.billIgnore || [], ...cancelledBills(tx, data.billNotes || [])] }).filter((e) => !(e.kind === "payday" && !e.expected));
     const soon = untilNextPayday(evs, today);
-    const list = evs.filter((e) => e.date <= iso5(addDays5(today, days)));
+    const list = evs.filter((e) => e.date <= iso7(addDays7(today, days)));
     const what = (e) => e.kind === "due" ? `${e.title}${e.amount ? ` ${$(e.amount)}` : ""} \u2014 ${STATUS_TEXT[e.status] || e.status}${e.paidOn ? ` (paid ${$(e.paid)} on ${fmtDay(e.paidOn, false)})` : ""}` : e.kind === "closing" ? e.title : e.kind === "payday" ? `${e.title} ~${$(e.amount, false)} (expected)` : `${e.title} ~${$(e.amount)} (recurring bill)`;
     const lines = [
-      `Next ${days} days (from ${fmtDay(iso5(today))}):`,
+      `Next ${days} days (from ${fmtDay(iso7(today))}):`,
       ...list.length ? list.map((e) => `- ${fmtDay(e.date, false)}: ${what(e)}`) : ["- Nothing scheduled."],
       soon.next ? `Next payday: ${fmtDay(soon.next.date, false)} (~${$(soon.next.amount, false)}). Still to pay before then: ${$(soon.total)}.` : `No regular paycheck detected. Still to pay in the next 2 weeks: ${$(soon.total)}.`,
       note
@@ -1460,7 +1786,7 @@ function runTool(name, args = {}, data, today) {
         payThisMonth: p?.firstMonthPay ?? null
       };
     });
-    const total = r24(rows.reduce((s, r) => s + (r.balance || 0), 0));
+    const total = r26(rows.reduce((s, r) => s + (r.balance || 0), 0));
     const order = [...plan.debts].sort((a, b) => (a.focusFrom ?? 999) - (b.focusFrom ?? 999)).map((d) => d.name);
     const lines = [
       `Total debt ${$(total)} across ${rows.length} account(s).`,
@@ -1471,15 +1797,15 @@ function runTool(name, args = {}, data, today) {
     return { text: lines.join("\n"), data: { total, debts: rows, plan: { strategy, extra, months: plan.months, totalInterest: plan.totalInterest, order } } };
   }
   if (name === "get_budget_status") {
-    const ym = /^\d{4}-\d{2}$/.test(args.month || "") ? args.month : iso5(today).slice(0, 7);
+    const ym = /^\d{4}-\d{2}$/.test(args.month || "") ? args.month : iso7(today).slice(0, 7);
     const period = resolvePeriod({ key: "month", ym }, tx, today);
     const s = rangeSummary(tx, period);
-    const isNow = ym === iso5(today).slice(0, 7);
-    const daysLeft = isNow ? daysIn({ start: iso5(today), end: period.end }) : 0;
+    const isNow = ym === iso7(today).slice(0, 7);
+    const daysLeft = isNow ? daysIn({ start: iso7(today), end: period.end }) : 0;
     const rows = data.budgets.filter((b) => Number(b.monthlyLimit) > 0).map((b) => {
       const spent = s.categories.find((c) => c.category === b.category)?.spent || 0;
-      const left = r24(b.monthlyLimit - spent);
-      return { category: b.category, limit: Number(b.monthlyLimit), spent, left, perDayLeft: isNow && daysLeft ? r24(Math.max(0, left) / daysLeft) : null };
+      const left = r26(b.monthlyLimit - spent);
+      return { category: b.category, limit: Number(b.monthlyLimit), spent, left, perDayLeft: isNow && daysLeft ? r26(Math.max(0, left) / daysLeft) : null };
     }).sort((a, b) => a.left - b.left);
     const lines = rows.length ? [
       `Budgets for ${period.label}${isNow ? ` (${daysLeft} day(s) left)` : ""}:`,
@@ -1496,8 +1822,8 @@ function runTool(name, args = {}, data, today) {
     const type = args.type || "all";
     let rows = forAccount(tx, args.account).filter((t) => (!period || t.date >= period.start && t.date <= period.end) && (!q || `${t.description} ${t.originalDescription || ""} ${t.merchant || merchantKey(t.description)}`.toLowerCase().includes(q)) && (!cat || String(t.category).toLowerCase() === cat) && (type === "all" || type === "money_in" && t.amount > 0 || type === "money_out" && t.amount < 0 || type === "income" && t.amount > 0 && categoryKind(t.category) === "income" || type === "spending" && categoryKind(t.category) === "spending"));
     rows.sort((a, b) => b.date.localeCompare(a.date));
-    const moneyIn = r24(rows.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0));
-    const moneyOut = r24(rows.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0));
+    const moneyIn = r26(rows.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0));
+    const moneyOut = r26(rows.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0));
     const shown = rows.slice(0, limit);
     const lines = [
       `${rows.length} matching transaction(s)${period ? ` in ${period.label}` : ""}. Money in ${$(moneyIn)}, money out ${$(-moneyOut)}.${rows.length > limit ? ` Showing the newest ${limit}.` : ""}`,
@@ -1546,7 +1872,7 @@ var findBook = (books, q) => {
 };
 var recapText = (r) => [r.idea && `Idea: ${r.idea}`, r.why && `Why: ${r.why}`, r.use && `Use: ${r.use}`].filter(Boolean).join(" | ");
 function readingToday(args, data, today) {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso5(today);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso7(today);
   const plan = planFor(data, date);
   if (!plan) return NO_PLAN;
   const books = data.readingBooks, log = data.readingLog || [];
@@ -1557,7 +1883,7 @@ function readingToday(args, data, today) {
     return { text: `The ${plan.year} reading plan starts ${fmtDay(st.starts)}.${first ? ` First day: ${dayLabel(first, books)}.` : ""} Daily reminder at ${plan.reminderTime}.`, data: { starts: st.starts, firstDay: first && dayLabel(first, books) } };
   }
   if (st.isSunday) {
-    const from = weekStart(iso5(addDays5(parse3(date), -1)));
+    const from = weekStart(iso7(addDays7(parse3(date), -1)));
     const recaps = recapsBetween(log, from, date);
     return {
       text: [
@@ -1584,7 +1910,7 @@ function readingRecaps(args, data, today) {
   if (b) list = list.filter((e) => e.main?.bookId === b.id);
   else {
     const days = Math.min(366, Math.max(1, Number(args.days) || 7));
-    const from = iso5(addDays5(today, -days + 1));
+    const from = iso7(addDays7(today, -days + 1));
     list = list.filter((e) => e.date >= from);
   }
   list.sort((x, y) => y.date.localeCompare(x.date));
@@ -1601,10 +1927,10 @@ function readingRecaps(args, data, today) {
 }
 function readingPlan(args, data, today) {
   const books = data.readingBooks || [], log = data.readingLog || [];
-  const plan = args.year ? (data.readingPlans || []).find((p) => p.year === Number(args.year)) : planFor(data, iso5(today));
+  const plan = args.year ? (data.readingPlans || []).find((p) => p.year === Number(args.year)) : planFor(data, iso7(today));
   if (!plan) return NO_PLAN;
   const pos = positions(books, log);
-  const from = iso5(today) > plan.start ? iso5(today) : plan.start;
+  const from = iso7(today) > plan.start ? iso7(today) : plan.start;
   const pace2 = pace(plan, books, { from, pos });
   const span = (id) => {
     const ds = plan.schedule.filter((d) => [...d.main, ...d.side].some((s) => s.bookId === id)).map((d) => d.date);
@@ -1635,11 +1961,11 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
   if (name === "save_book_summary") {
     const b = findBook(books, args.book);
     if (!b) return { text: `No book matching "${args.book}" in the reading list.`, data: { saved: false }, isError: true };
-    const row = { ...TABLES.readingBooks.toRow({ ...b, summary: String(args.summary || "").trim(), finishedOn: b.finishedOn || iso5(today), updatedAt: (/* @__PURE__ */ new Date()).toISOString() }), user_id: data.userId };
+    const row = { ...TABLES.readingBooks.toRow({ ...b, summary: String(args.summary || "").trim(), finishedOn: b.finishedOn || iso7(today), updatedAt: (/* @__PURE__ */ new Date()).toISOString() }), user_id: data.userId };
     await dbWrite("reading_books?on_conflict=id", { body: [row], ...opts });
     return { text: `Saved the 1-page summary for ${b.title}.`, data: { saved: true, book: b.title } };
   }
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso5(today);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso7(today);
   const plan = planFor(data, date);
   if (!plan) return NO_PLAN;
   const st = readingStatus(plan, books, log, date);
@@ -1675,7 +2001,7 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
   const finished = entry.main ? finishedBy(entry, books) : [];
   const newlyDone = finished.filter((b) => !b.finishedOn);
   if (newlyDone.length) await dbWrite("reading_books?on_conflict=id", { body: newlyDone.map((b) => ({ ...TABLES.readingBooks.toRow({ ...b, finishedOn: date, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }), user_id: data.userId })), ...opts });
-  const todayIso = iso5(today);
+  const todayIso = iso7(today);
   const booksNow = books.map((b) => newlyDone.some((n) => n.id === b.id) ? { ...b, finishedOn: date } : b);
   const respread = autoRespread(plan, booksNow, after, todayIso);
   if (respread) {
@@ -1842,5 +2168,6 @@ export {
   recover,
   runTool,
   runWriteTool,
-  todayIn
+  todayIn,
+  weekFor
 };

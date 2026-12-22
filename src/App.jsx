@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { C, FONT, MONO, Button, DialogHost, useIsPhone, useMedia, APP_VERSION, resolveTheme } from "./components/ui.jsx";
 import { useUpdate } from "./lib/update.js";
+import { cancelledBills } from "./lib/bills.js";
 import Dashboard from "./components/Dashboard.jsx";
 import Transactions from "./components/Transactions.jsx";
 import Budgets from "./components/Budgets.jsx";
@@ -122,7 +123,7 @@ export default function App() {
     // Keep values the app updates on its own (sign-in, AI usage) from going stale
     const cur = settingsRef.current || {};
     const s = { ...edited, aiUsage: cur.aiUsage, supabaseRefreshToken: cur.supabaseRefreshToken, supabaseEmail: cur.supabaseEmail,
-      ...Object.fromEntries(Object.entries(cur).filter(([k]) => k.startsWith("google") || k.startsWith("calendar") || k.startsWith("phone") || k === "hidePaid")) }; // saved by their own screens
+      ...Object.fromEntries(Object.entries(cur).filter(([k]) => k.startsWith("google") || k.startsWith("calendar") || k.startsWith("phone") || k === "hidePaid" || k === "autoBackup" || k === "backupFolder")) }; // saved by their own screens
     settingsRef.current = s; setSettings(s); await persistSettings(s);
     configureCloud(s);
   }, []);
@@ -143,7 +144,7 @@ export default function App() {
     setGStatus({ state: "syncing", text: "Syncing to Google Calendar…" });
     try {
       const debts = d.debts.map(x => liveDebt(x, d.transactions));
-      const r = await google.syncToGoogle({ settings: s, debts, transactions: d.transactions, kinds: s.googleKinds || {}, ignorePayers: d.paydayIgnore || [], ignoreBills: d.billIgnore || [], hidePaid: !!s.hidePaid,
+      const r = await google.syncToGoogle({ settings: s, debts, transactions: d.transactions, kinds: s.googleKinds || {}, ignorePayers: d.paydayIgnore || [], ignoreBills: [...(d.billIgnore || []), ...cancelledBills(d.transactions, d.billNotes || [])], hidePaid: !!s.hidePaid,
         reading: { plans: d.readingPlans || [], books: d.readingBooks || [], log: d.readingLog || [] },
         onProgress: (n, total) => !quiet && setGStatus({ state: "syncing", text: `Syncing to Google Calendar… ${n}/${total}` }) });
       await patchSettings({ googleCalendarId: r.calendarId, googleSynced: r.state, googleLastSync: r.at });
@@ -516,9 +517,31 @@ export default function App() {
       const trim = (obj, max) => Object.fromEntries(Object.entries(obj).sort((a, b) => (b[1].at || "").localeCompare(a[1].at || "")).slice(0, max));
       commit({ ...d, aiCache: { ...cache, coach: trim(cache.coach, 40), docs: trim(cache.docs, 150), askedMerchants: cache.askedMerchants.slice(-3000) } });
     },
+    // ── Savings goals & bill notes ───────────────────────────────────────
+    saveGoal(goal) {
+      const d = dataRef.current;
+      const item = stamp(goal.id ? goal : { ...goal, id: newId(), position: (d.savingsGoals || []).length });
+      const list = d.savingsGoals || [];
+      commit({ ...d, savingsGoals: goal.id ? list.map(x => (x.id === item.id ? item : x)) : [...list, item] }, { upsert: { savingsGoals: [item] } });
+    },
+    deleteGoal(id) {
+      const d = dataRef.current;
+      commit({ ...d, savingsGoals: (d.savingsGoals || []).filter(x => x.id !== id) }, { del: { savingsGoals: [id] } });
+    },
+    saveBillNote(note) {
+      const d = dataRef.current;
+      const item = stamp(note);
+      commit({ ...d, billNotes: [...(d.billNotes || []).filter(x => x.id !== item.id), item] }, { upsert: { billNotes: [item] } });
+    },
+    // Restore = go back to exactly what the backup had, on every device: its items get a
+    // fresh timestamp (so they win the next sync) and anything added since is deleted.
     replaceAll(imported) {
+      const d = dataRef.current;
+      const now = new Date().toISOString();
       const next = { ...EMPTY_DATA, ...imported, pendingDeletes: {} };
-      commit(next, { upsert: Object.fromEntries(cloud.SYNCED_KINDS.map(k => [k, next[k] || []])) });
+      for (const k of cloud.SYNCED_KINDS) next[k] = (next[k] || []).map(x => ({ ...x, updatedAt: now }));
+      const del = Object.fromEntries(cloud.SYNCED_KINDS.map(k => { const keep = new Set(next[k].map(x => x.id)); return [k, (d[k] || []).filter(x => !keep.has(x.id)).map(x => x.id)]; }));
+      commit(next, { upsert: Object.fromEntries(cloud.SYNCED_KINDS.map(k => [k, next[k]])), del });
     },
     clearAll() {
       const d = dataRef.current;
@@ -587,7 +610,7 @@ export default function App() {
       )}
 
       <main className="app-main" style={{ padding: 24, maxWidth: 1400, margin: "0 auto" }}>
-        {tab === "Dashboard" && <Dashboard data={data} settings={settings} actions={actions} sel={period || { key: "month", ym: month }} setSel={setPeriod} setMonth={setMonth} onImport={startImport} goToDebts={() => setTab("Debts")}
+        {tab === "Dashboard" && <Dashboard data={data} settings={settings} actions={actions} sel={period || { key: "month", ym: month }} setSel={setPeriod} setMonth={setMonth} onImport={startImport} goToDebts={() => setTab("Debts")} goToCalendar={() => setTab("Calendar")} goToReading={() => setTab("Reading")}
           onDrill={d => { setDrill({ ...d, at: Date.now() }); setTab("Transactions"); window.scrollTo({ top: 0 }); }} />}
         {tab === "Transactions" && <Transactions data={data} settings={settings} actions={actions} onImport={startImport}
           drill={drill} clearDrill={() => setDrill(null)} backToDashboard={() => { setDrill(null); setTab("Dashboard"); }} />}

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { C, MONO, Card, Button, money } from "./ui.jsx";
 import { calendarEvents, untilNextPayday, findPaydays, iso, parse } from "../lib/calendar.js";
 import { liveDebt } from "../lib/debtinfo.js";
+import { cancelledBills } from "../lib/bills.js";
 import { STATUS_TEXT, fmtShort } from "../lib/payments.js";
 import { STATUS_COLOR } from "./PaymentStatus.jsx";
 
@@ -27,16 +28,18 @@ export default function Calendar({ data, actions, settings = {}, patchSettings, 
 
   const ignore = data.paydayIgnore || [];
   const billIgnore = data.billIgnore || [];
+  // plus bills you said you cancelled (Dashboard → This week)
+  const billSkip = useMemo(() => [...billIgnore, ...cancelledBills(data.transactions, data.billNotes || [])], [billIgnore, data.transactions, data.billNotes]);
   const notBill = e => actions.setBillIgnore([...billIgnore, e.merchant || e.title]);
   const debts = useMemo(() => data.debts.map(d => liveDebt(d, data.transactions)), [data.debts, data.transactions]);
   const y = cursor.getFullYear(), m = cursor.getMonth();
   const gridStart = new Date(y, m, 1 - new Date(y, m, 1).getDay());
   const gridEnd = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + 41);
   const reading = useMemo(() => ({ plans: data.readingPlans || [], books: data.readingBooks || [], log: data.readingLog || [] }), [data.readingPlans, data.readingBooks, data.readingLog]);
-  const events = useMemo(() => calendarEvents({ debts, transactions: data.transactions, start: iso(gridStart), end: iso(gridEnd), today, ignorePayers: ignore, ignoreBills: billIgnore, reading }),
-    [debts, data.transactions, iso(gridStart), ignore, billIgnore, reading]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ahead = useMemo(() => calendarEvents({ debts, transactions: data.transactions, start: iso(today), end: iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 45)), today, ignorePayers: ignore, ignoreBills: billIgnore, reading }),
-    [debts, data.transactions, ignore, billIgnore, reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const events = useMemo(() => calendarEvents({ debts, transactions: data.transactions, start: iso(gridStart), end: iso(gridEnd), today, ignorePayers: ignore, ignoreBills: billSkip, reading }),
+    [debts, data.transactions, iso(gridStart), ignore, billSkip, reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ahead = useMemo(() => calendarEvents({ debts, transactions: data.transactions, start: iso(today), end: iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 45)), today, ignorePayers: ignore, ignoreBills: billSkip, reading }),
+    [debts, data.transactions, ignore, billSkip, reading]); // eslint-disable-line react-hooks/exhaustive-deps
   const paydays = useMemo(() => findPaydays(data.transactions, ignore), [data.transactions, ignore]);
   const soon = untilNextPayday(ahead, today);
   const byDay = {};

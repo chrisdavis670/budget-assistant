@@ -21,6 +21,8 @@ const DB = {
   debts: [{ id: "d1", user_id: UID, name: "Freedom", kind: "credit_card", balance: 1200, apr: 24.99, min_payment: 40, due_day: 25, closing_day: 28, credit_limit: 5000, updated_at: "x" }],
   budgets: [{ id: "b1", user_id: UID, category: "Groceries", monthly_limit: 400, updated_at: "x" }],
   custom_categories: [],
+  savings_goals: [{ id: "g1", user_id: UID, name: "Emergency fund", target: 1000, target_date: null, source_type: "manual", source: null, start_date: null, starting_amount: 250, position: 0, done_at: null, updated_at: "x" }],
+  bill_notes: [],
 };
 const calls = [];
 async function fakeFetch(url, { headers }) {
@@ -41,7 +43,7 @@ test("phone server: health, wrong key, MCP handshake and tool list", async () =>
   assert.equal(init.result.serverInfo.name, "budget-assistant");
   assert.equal((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const list = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-  assert.deepEqual(list.result.tools.map(t => t.name), ["get_overview", "get_upcoming", "get_debts", "get_budget_status", "search_transactions", "get_reading_today", "log_reading", "get_reading_recaps", "get_reading_plan", "list_finished_books", "save_book_summary", "list_categories_and_accounts"]);
+  assert.deepEqual(list.result.tools.map(t => t.name), ["get_overview", "get_upcoming", "get_week_ahead", "get_savings_goals", "get_debts", "get_budget_status", "search_transactions", "get_reading_today", "log_reading", "get_reading_recaps", "get_reading_plan", "list_finished_books", "save_book_summary", "list_categories_and_accounts"]);
   assert.equal(list.result.tools.find(t => t.name === "log_reading").annotations.readOnlyHint, false);
   assert.equal((await rpc({ jsonrpc: "2.0", id: 3, method: "nope" })).status, 200);
 });
@@ -59,6 +61,11 @@ test("phone server: every tool answers from the user's data", async () => {
   assert.equal(b.structuredContent.budgets[0].left, 317.5);
   const s = await tool("search_transactions", { query: "netflix" });
   assert.equal(s.structuredContent.count, 3); assert.equal(s.structuredContent.moneyOut, 46.47);
+  const w = await tool("get_week_ahead");
+  assert.equal(w.isError, false);
+  assert.match(w.content[0].text, /^Week of /);
+  const g = await tool("get_savings_goals");
+  assert.equal(g.structuredContent.goals[0].saved, 250); assert.equal(g.structuredContent.goals[0].pct, 25);
   const l = await tool("list_categories_and_accounts");
   assert.deepEqual(l.structuredContent.accounts, ["Chase Checking"]);
   // queries only ever ask for this user's rows
@@ -74,6 +81,8 @@ test("phone server: private calendar link", async () => {
   assert.match(ics, /^BEGIN:VCALENDAR\r\n/); assert.match(ics, /END:VCALENDAR\r\n$/);
   assert.match(ics, /SUMMARY:(💳|⚠️) Freedom due \$\d/);
   assert.match(ics, /DTSTART;VALUE=DATE:\d{8}/);
+  assert.match(ics, /SUMMARY:🗓️ Week ahead: /, "Monday week-ahead event");
+  assert.match(ics, /UID:week-\d{4}-\d{2}-\d{2}@budget-assistant/);
   assert.ok(ics.split("\r\n").every(line => new TextEncoder().encode(line).length <= 75));
 });
 

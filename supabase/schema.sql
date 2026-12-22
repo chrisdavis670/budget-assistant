@@ -151,6 +151,33 @@ create table if not exists public.app_prefs (
   updated_at   timestamptz not null default now()
 );
 
+-- Savings goals (see src/lib/goals.js)
+create table if not exists public.savings_goals (
+  id              text primary key,
+  user_id         uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name            text not null,
+  target          numeric(12,2) not null default 0,
+  target_date     date,
+  source_type     text not null default 'manual',  -- category | account | manual
+  source          text,                             -- the category or account name
+  start_date      date,                             -- count money from this day on
+  starting_amount numeric(12,2) not null default 0, -- already saved when you set it up
+  position        int not null default 0,
+  done_at         date,
+  updated_at      timestamptz not null default now()
+);
+
+-- Your answers to bill-change alerts ("new price", "I cancelled it", "still active")
+create table if not exists public.bill_notes (
+  id         text primary key,                      -- "bill:<store>"
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  merchant   text not null,
+  status     text not null,                          -- price | cancelled | active
+  amount     numeric(12,2),
+  checked_on date,
+  updated_at timestamptz not null default now()
+);
+
 -- Recovery codes: one-time codes to set a new password without email. Only a
 -- scrambled version (salt + PBKDF2 hash) is stored; the phone server checks them.
 create table if not exists public.recovery_codes (
@@ -187,7 +214,7 @@ create table if not exists public.deleted_items (
 do $$
 declare t text;
 begin
-  foreach t in array array['transactions', 'budgets', 'debts', 'category_rules', 'custom_categories', 'app_prefs', 'reading_books', 'reading_plans', 'reading_log', 'deleted_items', 'recovery_codes'] loop
+  foreach t in array array['transactions', 'budgets', 'debts', 'category_rules', 'custom_categories', 'app_prefs', 'reading_books', 'reading_plans', 'reading_log', 'deleted_items', 'recovery_codes', 'savings_goals', 'bill_notes'] loop
     -- Supabase no longer opens new tables to the app automatically (2026): allow your
     -- signed-in account and the phone server only. Anonymous visitors get nothing.
     execute format('revoke all on public.%I from anon', t);
