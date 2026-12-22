@@ -74,7 +74,7 @@ export default function Calendar({ data, actions, settings = {}, patchSettings, 
         {google}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 330px", gap: 16, alignItems: "start" }}>
+      <div className="two-col" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(330px, 380px)", gap: 16, alignItems: "start" }}>
         <Card pad={0}>
           <div className="keep-cols cal-grid" style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
             {WEEK.map(w => <div key={w} style={{ padding: "8px 10px", fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", borderBottom: `1px solid ${C.border}` }}>{w}</div>)}

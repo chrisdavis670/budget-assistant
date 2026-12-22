@@ -108,7 +108,7 @@ export default function Debts({ data, month, actions }) {
       ) : (
       <Card title={form.id ? `Edit ${form.name || "debt"}` : "Add a debt"}>
         <div style={{ display: "grid", gap: 10 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr 1fr 1fr 1fr 0.8fr", gap: 10, alignItems: "end" }}>
+          <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 2fr 1fr 1fr 1fr 0.8fr", gap: 10, alignItems: "end" }}>
             <Field label="Type">
               <select style={inputStyle} value={form.kind || "other"} onChange={e => set("kind", e.target.value)}>
                 {DEBT_KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -127,7 +127,7 @@ export default function Debts({ data, month, actions }) {
             ) : fld("minPayment", form.kind === "loan" ? "Monthly payment ($)" : "Min payment ($)")}
             {fld("dueDay", "Due day", { min: 1, max: 31 })}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "2fr 3.6fr", gap: 10, alignItems: "end" }}>
+          <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "2fr 3.6fr", gap: 10, alignItems: "end" }}>
             <Field label="Payments show up in my bank as (optional)"
               hint={'Part of the description on your bank statement, e.g. "HMG 9627" or "DEPT EDUCATION". Lets the app spot payments, including split ones.'}>
               <input style={inputStyle} value={form.payee || ""} onChange={e => set("payee", e.target.value)} placeholder="e.g. HMG 9627" />
@@ -135,7 +135,7 @@ export default function Debts({ data, month, actions }) {
             {form.payee && form.payee.trim().length >= 3 && <PayeePreview payee={form.payee} transactions={transactions} />}
           </div>
           {form.kind === "credit_card" && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1.8fr", gap: 10, alignItems: "end" }}>
+            <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1.8fr", gap: 10, alignItems: "end" }}>
               {fld("closingDay", "Statement closing day", { min: 1, max: 31 })}
               {fld("creditLimit", "Credit limit ($)")}
               {(form.minMode || "calc") === "calc" ? (
@@ -150,7 +150,7 @@ export default function Debts({ data, month, actions }) {
             </div>
           )}
           {form.kind === "loan" && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 2.8fr", gap: 10, alignItems: "end" }}>
+            <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 2.8fr", gap: 10, alignItems: "end" }}>
               {fld("originalAmount", "Original amount ($)")}
               {fld("startDate", "Start date", { type: "date" })}
               {fld("termMonths", "Term (months)", { min: 1, placeholder: termGuess ? `about ${termGuess}?` : "", hint: termGuess ? "Your amount, APR and payment suggest this; check your contract" : null })}
@@ -324,7 +324,7 @@ function ThisMonth({ debts, rawDebts, plan, strategy, extra, today, actions }) {
   const total = rows.reduce((s, d) => s + (byId[d.id] ? byId[d.id].firstMonthPay : d.excludeFromPlan ? Number(d.minPayment) || 0 : 0), 0);
   const why = strategy === "avalanche" ? "highest interest rate" : "smallest balance";
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1.25fr 1fr", gap: 16, marginBottom: 18 }}>
+    <div className="two-col" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 18 }}>
       <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14 }}>
         <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>What to pay this month <span style={{ color: C.muted, fontWeight: 400 }}>· {money(total)} total</span></div>
         <div className="table-wrap"><table style={{ width: "100%", borderCollapse: "collapse" }}>

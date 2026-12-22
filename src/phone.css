@@ -6,7 +6,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body { overscroll-behavior-y: none; }
 
-@media (max-width: 700px) {
+@media (max-width: 900px) {
   main.app-main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)) !important; overflow-x: clip; }
   main.app-main > *, main.app-main [style*="border-radius: 12px"] { max-width: 100%; min-width: 0; }
   /* Long one-line text wraps instead of widening the page */
@@ -74,3 +74,10 @@ body { overscroll-behavior-y: none; }
 .tabbar button { flex: 1; background: none; border: none; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; color: var(--muted); padding: 4px 0; font-family: inherit; -webkit-tap-highlight-color: transparent; }
 .tabbar button.on { color: var(--accent); }
 .tabbar svg { width: 22px; height: 22px; }
+
+/* Narrower desktop windows (e.g. the app on 3/4 of the screen): side-by-side page sections stack */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .two-col { grid-template-columns: minmax(0, 1fr) !important; }
+  .form-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)) !important; }
+  .table-wrap { overflow-x: auto; }
+}

@@ -145,7 +145,7 @@ export default function Dashboard({ data, settings, actions, sel, setSel, setMon
 
       {debts.length > 0 && <DebtPayments debts={debts} transactions={allTx} goToDebts={goToDebts} />}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 16, alignItems: "start" }}>
+      <div className="two-col" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.3fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
         <Card title="Spending by category" right={<span style={{ fontSize: 12, color: C.muted }}>bar = spent · line = budget{scale !== 1 ? ` (monthly × ${scale.toFixed(1)})` : ""}</span>}>
           {summary.categories.length === 0 && <div style={{ color: C.muted, fontSize: 13 }}>No spending in this period.</div>}
           <div style={{ display: "grid", gap: 10 }}>
@@ -192,7 +192,7 @@ export default function Dashboard({ data, settings, actions, sel, setSel, setMon
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 16, alignItems: "start" }}>
+      <div className="two-col" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.3fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
         <Card title={period.ym ? "Last 6 months" : daysIn(period) <= 31 ? "By day" : daysIn(period) <= 120 ? "By week" : "By month"}>
           <div style={{ height: 240 }}>
             <ResponsiveContainer>

@@ -53,8 +53,19 @@ export const FONT = "'DM Sans', system-ui, sans-serif";
 export const MONO = "'DM Mono', ui-monospace, monospace";
 
 // True on a phone-sized screen; updates when the window is resized or the phone is turned
+// true while a CSS media query matches (e.g. a narrower desktop window)
+export function useMedia(q) {
+  const [on, setOn] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(q); if (!m) return;
+    const f = () => setOn(m.matches); f();
+    m.addEventListener("change", f); return () => m.removeEventListener("change", f);
+  }, [q]);
+  return on;
+}
+
 export function useIsPhone() {
-  const q = "(max-width: 700px)";
+  const q = "(max-width: 900px)";
   const [phone, setPhone] = useState(() => typeof window !== "undefined" && window.matchMedia?.(q).matches);
   useEffect(() => {
     const m = window.matchMedia?.(q); if (!m) return;
@@ -88,7 +99,7 @@ export function Card({ title, right, children, style, pad = 18, collapse, defaul
     try { localStorage.setItem(openKey(collapse), next ? "1" : "0"); } catch {}
   };
   return (
-    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: pad, ...style }}>
+    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: pad, minWidth: 0, ...style }}>
       {(title || right) && (
         <div className="no-wrap" onClick={toggle} role={collapse ? "button" : undefined} aria-expanded={collapse ? open : undefined}
           style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: open && pad ? 14 : 0, gap: 12, padding: pad ? 0 : "14px 16px 6px", cursor: collapse ? "pointer" : "default", userSelect: collapse ? "none" : undefined }}>

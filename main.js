@@ -13,8 +13,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 900,
-    minWidth: 960,
-    minHeight: 640,
+    minWidth: 400, // narrow windows switch to the phone layout (under 900px)
+    minHeight: 560,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     backgroundColor: '#0a0c10',
     icon: path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),

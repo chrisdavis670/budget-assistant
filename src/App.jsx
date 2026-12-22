@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { C, FONT, MONO, Button, DialogHost, useIsPhone, APP_VERSION, resolveTheme } from "./components/ui.jsx";
+import { C, FONT, MONO, Button, DialogHost, useIsPhone, useMedia, APP_VERSION, resolveTheme } from "./components/ui.jsx";
 import { useUpdate } from "./lib/update.js";
 import Dashboard from "./components/Dashboard.jsx";
 import Transactions from "./components/Transactions.jsx";
@@ -89,6 +89,8 @@ const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 export default function App() {
   const update = useUpdate();
+  const compact = useMedia("(max-width: 1180px)"); // narrower desktop window: tighter header
+  const tight = useMedia("(max-width: 980px)"); // narrower still: version number only in Settings
   const [data, setData] = useState(null);
   const [settings, setSettings] = useState(null);
   const [tab, setTab] = useState("Dashboard");
@@ -557,23 +559,23 @@ export default function App() {
           </button>
         </header>
       ) : (
-      <header style={{ display: "flex", alignItems: "center", gap: 18, padding: "14px 24px", borderBottom: `1px solid ${C.border}`, background: C.panel, position: "sticky", top: 0, zIndex: 10 }}>
-        <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: 0.2, display: "flex", alignItems: "baseline", gap: 6 }}>
+      <header style={{ display: "flex", alignItems: "center", gap: compact ? 10 : 18, padding: compact ? "12px 16px" : "14px 24px", borderBottom: `1px solid ${C.border}`, background: C.panel, position: "sticky", top: 0, zIndex: 10 }}>
+        <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: 0.2, display: "flex", alignItems: "baseline", gap: 6, whiteSpace: "nowrap", flexShrink: 0 }}>
           <span><span style={{ color: C.accent }}>●</span> Budget Assistant</span>
-          <span title="Version of the app that's open" style={{ fontSize: 10, fontWeight: 600, color: C.muted, fontFamily: MONO }}>v{APP_VERSION}</span>
+          {!tight && <span title="Version of the app that's open" style={{ fontSize: 10, fontWeight: 600, color: C.muted, fontFamily: MONO }}>v{APP_VERSION}</span>}
           {update.state === "ready" && <Button small kind="primary" style={{ marginLeft: 6 }} title="Installs the new version and reopens the app. Your data isn't touched." onClick={update.install}>Update {update.version} ready · Restart</Button>}
         </div>
-        <nav style={{ display: "flex", gap: 4 }}>
+        <nav style={{ display: "flex", gap: compact ? 0 : 4, minWidth: 0, overflowX: "auto", scrollbarWidth: "none" }}>
           {TABS.map(t => (
             <button key={t} onClick={() => go(t)}
-              style={{ background: tab === t ? C.accentDim : "transparent", color: tab === t ? C.accent : C.muted, border: "none", borderRadius: 8, padding: "7px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT }}>
+              style={{ background: tab === t ? C.accentDim : "transparent", color: tab === t ? C.accent : C.muted, border: "none", borderRadius: 8, padding: compact ? "7px 8px" : "7px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT, whiteSpace: "nowrap", flexShrink: 0 }}>
               {t}{t === "Settings" && problems > 0 && <span title="Something needs fixing: see Problems & fixes" style={{ display: "inline-block", width: 7, height: 7, borderRadius: 4, background: C.loss, marginLeft: 5, verticalAlign: "middle" }} />}
             </button>
           ))}
         </nav>
         <div style={{ flex: 1 }} />
-        <SyncButton status={syncStatus} onSync={syncNow} />
-        <Button kind="primary" onClick={startImport}>↑ Import statements</Button>
+        <SyncButton status={syncStatus} onSync={syncNow} compact={compact} />
+        <Button kind="primary" onClick={startImport} title="Import statements" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>{compact ? "↑ Import" : "↑ Import statements"}</Button>
       </header>
       )}
       {phone && (

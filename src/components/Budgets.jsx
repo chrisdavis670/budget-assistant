@@ -74,7 +74,7 @@ export default function Budgets({ data, month: startMonth, actions }) {
           <div>Spent in budgeted categories <b style={{ fontFamily: MONO, color: totalSpentInBudgeted > totalBudget ? C.loss : C.text }}>{money(totalSpentInBudgeted, { cents: false })}</b></div>
           {summary.income > 0 && <div>Income this month <b style={{ fontFamily: MONO, color: C.accent }}>{money(summary.income, { cents: false })}</b></div>}
         </div>
-        <div className="budget-grid" style={{ display: "grid", gridTemplateColumns: "200px 140px 1fr 120px 120px", gap: "10px 16px", alignItems: "center", fontSize: 13 }}>
+        <div className="budget-grid" style={{ display: "grid", gridTemplateColumns: "minmax(110px, 200px) minmax(100px, 140px) minmax(0, 1fr) minmax(80px, 120px) minmax(80px, 120px)", gap: "10px 16px", alignItems: "center", fontSize: 13 }}>
           <div style={{ color: C.muted, fontSize: 11, fontWeight: 700 }}>CATEGORY</div>
           <div style={{ color: C.muted, fontSize: 11, fontWeight: 700 }}>MONTHLY BUDGET</div>
           <div style={{ color: C.muted, fontSize: 11, fontWeight: 700 }}>PROGRESS</div>
