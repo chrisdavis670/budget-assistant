@@ -1193,8 +1193,9 @@ function toICS(events, { name = "Budget Assistant", now = /* @__PURE__ */ new Da
     "METHOD:PUBLISH",
     `X-WR-CALNAME:${esc(name)}`,
     "X-WR-CALDESC:Due dates\\, paydays and bills from Budget Assistant",
-    "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
-    "X-PUBLISHED-TTL:PT1H"
+    "REFRESH-INTERVAL;VALUE=DURATION:PT15M",
+    "X-PUBLISHED-TTL:PT15M"
+    // as often as iPhones allow (Settings → Calendar → Fetch New Data)
   ];
   for (const e of events) {
     const t = eventText(e);

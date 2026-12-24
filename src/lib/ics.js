@@ -25,7 +25,7 @@ export function toICS(events, { name = "Budget Assistant", now = new Date(), tim
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Budget Assistant//Money calendar//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
     `X-WR-CALNAME:${esc(name)}`, "X-WR-CALDESC:Due dates\\, paydays and bills from Budget Assistant",
-    "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H",
+    "REFRESH-INTERVAL;VALUE=DURATION:PT15M", "X-PUBLISHED-TTL:PT15M", // as often as iPhones allow (Settings → Calendar → Fetch New Data)
   ];
   for (const e of events) {
     const t = eventText(e);
