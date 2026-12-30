@@ -70,7 +70,9 @@ body { overscroll-behavior-y: none; }
 }
 
 /* Bottom tab bar (phone only) */
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; justify-content: space-around; background: var(--tab-bar); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--border); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+/* No backdrop blur: on iPhone a fixed bar with backdrop-filter can get stuck mid-screen when the page
+   suddenly grows (e.g. tapping a calendar day). Solid background + its own layer keeps it pinned. */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; justify-content: space-around; background: var(--tab-bar); border-top: 1px solid var(--border); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0); will-change: transform; }
 .tabbar button { flex: 1; background: none; border: none; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; color: var(--muted); padding: 4px 0; font-family: inherit; -webkit-tap-highlight-color: transparent; }
 .tabbar button.on { color: var(--accent); }
 .tabbar svg { width: 22px; height: 22px; }
