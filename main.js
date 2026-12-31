@@ -84,6 +84,7 @@ ipcMain.handle('update-check', () => { if (updater) updater.checkForUpdates().ca
 ipcMain.handle('update-install', () => { if (updater && updateState.state === 'ready') setImmediate(() => updater.quitAndInstall(true, true)); return true; });
 
 app.whenReady().then(() => {
+  try { restorePoints.versionCheck(app.getPath('userData'), app.getVersion(), DATA_FILE); } catch (e) { console.error('restore point failed', e); }
   createWindow();
   setupUpdates();
   setTimeout(() => autoBackup(), 20000);
@@ -119,6 +120,11 @@ function autoBackup(force = false) {
   catch (e) { lastBackup = { made: false, error: e.message, at: new Date().toISOString() }; }
   return lastBackup;
 }
+// ── Restore points (see restorepoints.cjs): one before each new version, plus "Save now" ──
+const restorePoints = require('./restorepoints.cjs');
+ipcMain.handle('restore-points-list', () => { try { return restorePoints.list(app.getPath('userData')); } catch { return []; } });
+ipcMain.handle('restore-points-create', (_, label) => { try { return restorePoints.createPoint(app.getPath('userData'), DATA_FILE, label || 'Saved by you', app.getVersion()); } catch { return null; } });
+ipcMain.handle('restore-points-read', (_, id) => restorePoints.readPoint(app.getPath('userData'), id));
 ipcMain.handle('backup-status', () => ({ root: backupRoot(), last: lastBackup, list: backups.listBackups(backupRoot()) }));
 ipcMain.handle('backup-now', () => autoBackup(true));
 ipcMain.handle('backup-read', (_, file) => backups.readBackup(backupRoot(), file));

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useUpdate, updateText, CAN_UPDATE } from "../lib/update.js";
+import { RELEASES } from "../lib/whatsnew.js";
 import { makeCodes, hashCode, CODE_COUNT } from "../lib/recovery.js";
 import { C, MONO, Card, Button, Field, inputStyle, ask, tell, APP_VERSION, THEMES, themeChoice, setThemeChoice, resolveTheme } from "./ui.jsx";
 import { DEFAULT_MODEL, LIGHT_MODEL, DEFAULT_MONTHLY_LIMIT, usageThisMonth } from "../lib/ai.js";
@@ -22,6 +23,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
   const [password, setPassword] = useState("");
   const [authMsg, setAuthMsg] = useState("");
   const [pwOpen, setPwOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(false);
   const [newCat, setNewCat] = useState(false);
   const set = (k, v) => setLocal(s => ({ ...s, [k]: v }));
   const dirty = ["anthropicKey", "model", "lightModel", "aiMonthlyLimit", "supabaseUrl", "supabaseAnonKey"].some(k => String(local[k] ?? "") !== String(settings[k] ?? ""));
@@ -59,10 +61,12 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
     <div key={fold} style={{ display: "grid", gap: 16, maxWidth: 760 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: C.muted }}>
         <span style={{ flex: 1 }}>Budget Assistant <b style={{ color: C.text, fontFamily: MONO }}>{APP_VERSION}</b> · {IS_ELECTRON ? "desktop app" : "phone / web app"}</span>
+        <Button small kind="ghost" style={{ color: C.accent }} onClick={() => setNewsOpen(o => !o)}>What's new</Button>
         <Button small kind="ghost" onClick={() => setAll(true)}>Open all</Button>
         <Button small kind="ghost" onClick={() => setAll(false)}>Close all</Button>
       </div>
       {CAN_UPDATE && <UpdateRow />}
+      {newsOpen && <ReleaseList onClose={() => setNewsOpen(false)} />}
       <ViewCard />
       <ProblemsCard />
       <Card collapse="claude" title="Claude (reads PDFs & receipts, AI suggestions)">
@@ -188,6 +192,7 @@ export default function Settings({ settings, saveSettings, data, actions, syncSt
         <div style={{ fontSize: 12, color: C.muted, marginTop: 10 }}>
           {data.transactions.length} transactions · {data.budgets.length} budgets · {data.debts.length} debts · {data.rules.length} learned category rules
         </div>
+        {IS_ELECTRON && window.electronAPI?.restorePointsList && <RestorePoints onRestore={actions.replaceAll} />}
         {IS_ELECTRON && window.electronAPI?.backupStatus && <AutoBackups settings={settings} patchSettings={phone.patch} onRestore={actions.replaceAll} />}
       </Card>
     </div>
@@ -442,6 +447,63 @@ function PasswordBox({ signedIn, email, url, anonKey, onRecovered, onDone }) {
       </div>
       {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
     </form>
+  );
+}
+
+// Every update's plain-language notes (Settings → What's new)
+function ReleaseList({ onClose }) {
+  return (
+    <Card title="What's new" right={<Button small kind="ghost" onClick={onClose}>Close</Button>}>
+      <div style={{ display: "grid", gap: 12 }}>
+        {RELEASES.map(r => (
+          <div key={r.v}>
+            <div style={{ fontSize: 13 }}><b>{r.title}</b> <span style={{ color: C.muted, fontFamily: MONO, fontSize: 11 }}>v{r.v}</span></div>
+            <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 13, lineHeight: 1.5, color: C.text }}>{r.items.map((t, i) => <li key={i}>{t}</li>)}</ul>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+// Desktop: restore points (one is made automatically the first time a new version opens)
+function RestorePoints({ onRestore }) {
+  const api = window.electronAPI;
+  const [list, setList] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [all, setAll] = useState(false);
+  const load = () => api.restorePointsList().then(setList).catch(() => setList([]));
+  useEffect(() => { load(); }, []);
+  const save = async () => { const id = await api.restorePointsCreate("Saved by you"); setMsg(id ? { ok: true, text: "Restore point saved." } : { ok: false, text: "Nothing to save yet." }); load(); };
+  const restore = async p => {
+    try {
+      const d = JSON.parse(await api.restorePointsRead(p.id));
+      if (!Array.isArray(d.transactions)) throw new Error("That restore point can't be read.");
+      if (!await ask(`Go back to "${p.label}" (${new Date(p.createdAt).toLocaleString()})?\n\nIt has ${p.transactions} transactions, ${p.debts} debts and ${p.books} books.\n\nYour current data is saved as a new restore point first, so you can undo this. The change reaches every device.`, { ok: "Restore", danger: true })) return;
+      await api.restorePointsCreate("Before restoring a copy");
+      onRestore(d);
+      setMsg({ ok: true, text: `Restored "${p.label}". To undo, restore "Before restoring a copy".` });
+      load();
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+  };
+  const when = s => new Date(s).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <div style={{ marginTop: 14, display: "grid", gap: 8, borderTop: `1px solid ${C.border}`, paddingTop: 14 }}>
+      <div className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <b style={{ fontSize: 14, flex: 1, minWidth: 200 }}>Restore points</b>
+        <Button small onClick={save}>Save a restore point now</Button>
+      </div>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>The first time a new version opens, the app saves a copy of everything first, so an update can always be rolled back. The newest 12 are kept on this computer.</div>
+      {msg && <div style={{ fontSize: 12, color: msg.ok ? C.accent : C.loss }}>{msg.text}</div>}
+      {list && list.length === 0 && <div style={{ fontSize: 12, color: C.muted }}>None yet. One is made after your next update, or save one now.</div>}
+      {(list || []).slice(0, all ? 99 : 4).map(p => (
+        <div key={p.id} className="no-wrap" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          <span style={{ flex: 1, minWidth: 0 }}>{p.label}<span style={{ color: C.muted, fontSize: 12 }}> · {when(p.createdAt)} · {p.transactions} transactions</span></span>
+          <Button small kind="ghost" onClick={() => restore(p)}>Restore</Button>
+        </div>
+      ))}
+      {list && list.length > 4 && <Button small kind="ghost" style={{ justifySelf: "start", color: C.accent }} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${list.length}`}</Button>}
+    </div>
   );
 }
 

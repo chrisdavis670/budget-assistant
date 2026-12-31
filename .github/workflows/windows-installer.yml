@@ -7,7 +7,7 @@ name: Windows installer
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+    paths: ["package.json"] # only when the version changes (every release bumps it); idea from the Trading Journal
   workflow_dispatch: # the "Run workflow" button on the Actions tab
 
 permissions:

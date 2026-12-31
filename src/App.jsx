@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { C, FONT, MONO, Button, DialogHost, useIsPhone, useMedia, APP_VERSION, resolveTheme } from "./components/ui.jsx";
 import { useUpdate } from "./lib/update.js";
+import { WhatsNewCard } from "./components/WhatsNew.jsx";
 import { cancelledBills } from "./lib/bills.js";
 import Dashboard from "./components/Dashboard.jsx";
 import Transactions from "./components/Transactions.jsx";
@@ -626,6 +627,7 @@ export default function App() {
       </main>
 
       <DialogHost />
+      <WhatsNewCard />
       {importFiles && (
         <ImportModal files={importFiles} existing={data.transactions} debts={data.debts} rules={data.rules} settings={settings}
           aiCache={data.aiCache} onCacheDoc={(hash, result) => actions.saveAiCache(c => ({ ...c, docs: { ...c.docs, [hash]: { result, at: new Date().toISOString() } } }))}

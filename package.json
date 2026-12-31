@@ -1,6 +1,6 @@
 {
   "name": "budget-assistant",
-  "version": "0.9.11",
+  "version": "0.9.12",
   "description": "Personal budgeting, spending reports and debt payoff planner",
   "main": "main.js",
   "scripts": {
@@ -38,6 +38,7 @@
       "dist/**/*",
       "main.js",
       "backups.cjs",
+      "restorepoints.cjs",
       "preload.js",
       "assets/**/*"
     ],
