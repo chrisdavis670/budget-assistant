@@ -10,7 +10,7 @@
 import { paymentHistory, dueDateIn } from "./payments.js";
 import { findRecurring, isIncome } from "./report.js";
 import { merchantKey } from "./categorize.js";
-import { dayLabel } from "./reading.js";
+import { dayLabel, dailyLabel } from "./reading.js";
 
 const pad = n => String(n).padStart(2, "0");
 export const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -184,17 +184,24 @@ export function readingEvents({ plans = [], books = [], log = [] }, start, end) 
   const done = new Map(log.filter(e => e.done).map(e => [e.date, e]));
   for (const plan of plans) {
     const time = plan.reminderTime || "09:00";
+    const covered = new Set();
+    const withDaily = (text, date) => { const d = dailyLabel(plan, books, date); return d ? (text ? `${text} · ${d}` : d) : text; };
     for (const d of plan.schedule || []) {
       if (d.date < start || d.date > end) continue;
       const st = done.get(d.date);
-      out.push({ id: `read-${d.date}`, date: d.date, kind: "reading", time, minutes: 30, title: dayLabel(d, books, { short: true }),
-        full: dayLabel(d, books), done: !!st, recap: st?.recap || null });
+      covered.add(d.date);
+      out.push({ id: `read-${d.date}`, date: d.date, kind: "reading", time, minutes: 30, title: withDaily(dayLabel(d, books, { short: true }), d.date),
+        full: withDaily(dayLabel(d, books), d.date), done: !!st, recap: st?.recap || null });
     }
-    // Sunday reviews inside the plan
+    // Sunday reviews inside the plan (with the daily book's entry), and daily-only days
     for (let x = parse(start > plan.start ? start : plan.start); iso(x) <= (end < plan.end ? end : plan.end); x = addDays(x, 1)) {
-      if (x.getDay() !== 0) continue;
       const day = iso(x), st = done.get(day);
-      out.push({ id: `review-${day}`, date: day, kind: "reading", review: true, time, minutes: 15, title: "Weekly reading review", done: !!st, note: st?.note || "" });
+      if (x.getDay() === 0) {
+        out.push({ id: `review-${day}`, date: day, kind: "reading", review: true, time, minutes: 15, title: withDaily("Weekly reading review", day), done: !!st, note: st?.note || "" });
+      } else if (!covered.has(day)) {
+        const d = dailyLabel(plan, books, day);
+        if (d) out.push({ id: `daily-${day}`, date: day, kind: "reading", time, minutes: 10, title: d, full: d, done: false });
+      }
     }
   }
   return out;

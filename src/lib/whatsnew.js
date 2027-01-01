@@ -3,6 +3,11 @@
 // (Idea taken from the Trading Journal.)
 
 export const RELEASES = [
+  { v: "0.9.13", title: "Daily books, side ideas, a fuller Sunday review", items: [
+    "New Daily track for a book read one entry a day (e.g. a 365-day devotional): today's entry, a check box and one optional line. Missing a day doesn't pile up, and it doesn't count toward your pages per day.",
+    "Side reading now has one optional line: one idea worth keeping.",
+    "The Sunday review shows the week's side ideas and daily notes, with a spot for the best of each.",
+  ] },
   { v: "0.9.12", title: "What's new and restore points", items: [
     "After each update, this card shows what changed. See every update any time in Settings (What's new, next to the version).",
     "Desktop: the first time a new version opens, the app saves a restore point of all your data. Settings → Your data → Restore points lets you go back, and your current data is saved first, so a restore can be undone.",

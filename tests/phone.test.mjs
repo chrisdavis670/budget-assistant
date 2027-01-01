@@ -132,6 +132,23 @@ test("phone server: reading plan — today's pages, check off with recap, recaps
   // (the link covers the last 2 months and next 6; December in New York is UTC-5)
   assert.match(ics, /DTSTART:202612\d\dT140000Z\r\nDTEND:202612\d\dT143000Z\r\nSUMMARY:📖 /);
   assert.match(ics, /SUMMARY:🗒️ Reading review/);
+  // a daily book (one entry every day): shown today, checked off alone without checking off the main reading
+  const daily = { id: "rbd", title: "Prevail 365 Days Of Enduring Strength From God's Word", author: "x", pages: 380, firstPage: 1, track: "daily", unitLabel: "day", unitCount: 365, planYear: 2026, position: 0 };
+  DB.reading_books.push({ ...TABLES.readingBooks.toRow(daily), user_id: UID });
+  const d3 = "2026-01-03";
+  const td = await tool("get_reading_today", { date: d3 });
+  assert.match(td.content[0].text, /Daily: Prevail 365 Days Of Enduring Strength From God's Word, day 3\./);
+  const od = await tool("log_reading", { date: d3, only_daily: true, daily_note: "Strength comes from the Word" });
+  assert.equal(od.isError, false, od.content[0].text);
+  const row = writes.filter(w => w.url.includes("reading_log")).at(-1).body[0];
+  assert.equal(row.done, false, "main reading not checked off");
+  assert.deepEqual(row.recap.daily.rbd, { day: 3, done: true, note: "Strength comes from the Word" });
+  const both = await tool("log_reading", { date: d3, idea: "A", side_idea: "Keep it simple" });
+  const row2 = writes.filter(w => w.url.includes("reading_log")).at(-1).body[0];
+  assert.equal(row2.done, true); assert.equal(row2.recap.idea, "A"); assert.equal(row2.recap.sideIdea, "Keep it simple");
+  assert.equal(row2.recap.daily.rbd.done, true, "the daily check-off is kept");
+  const ics2 = await (await handle(new Request(`https://demo.supabase.co/functions/v1/budget/calendar/${CAL}.ics`), { fetchImpl: fetchW })).text();
+  assert.match(ics2.replace(/\r\n /g, ""), /Prevail 365 Days: day \d+/);
   delete DB.reading_books; delete DB.reading_plans; delete DB.reading_log;
 });
 

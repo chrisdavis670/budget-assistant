@@ -171,11 +171,14 @@ function TodayCard({ plan, books, log, today, save, onFinished }) {
       </Card>
     );
   }
+  const dailies = R.dailyToday(plan, books, today);
+  const daily = dailies.length ? <DailyBox items={dailies} entry={st.entry} today={today} save={save} /> : null;
   if (!st.inPlan) return <Card title="Today"><div style={{ fontSize: 14, color: C.muted }}>This plan ended {fmtLong(plan.end)}. Pick another year above, or add books to a new year.</div></Card>;
-  if (st.isSunday) return <SundayCard plan={plan} books={books} log={log} today={today} entry={st.entry} save={save}
+  if (st.isSunday) return <SundayCard plan={plan} books={books} log={log} today={today} entry={st.entry} save={save} daily={daily}
     extra={<DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} mode="extra" />} />;
   if (!st.today) return (
     <Card title="Today">
+      {daily}
       <div style={{ fontSize: 14, color: C.muted, marginBottom: 10 }}>{main.finished && side.finished ? "🎉 You've finished every book in this plan." : "Nothing scheduled today."}</div>
       {!(main.finished && side.finished) && <DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} mode="extra" />}
     </Card>
@@ -183,6 +186,7 @@ function TodayCard({ plan, books, log, today, save, onFinished }) {
 
   return (
     <Card title={`Today · ${fmt(today)}`} right={st.done ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Done</span> : <span style={{ fontSize: 12, color: C.muted }}>reminder {time12(plan.reminderTime)}</span>}>
+      {daily}
       <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
         {st.today.main.map((s, i) => <div key={i} style={{ fontSize: 17, fontWeight: 700 }}>📖 {R.segLabel(s, books)}</div>)}
         {main.goal && <div style={{ fontSize: 13, color: C.muted }}>Be at page <b style={{ color: C.text }}>{main.goal.page}</b> of {main.goal.title} by tonight · about {R.minutesFor([...st.today.main, ...st.today.side].reduce((s, x) => s + x.to - x.from + 1, 0), plan)} minutes.</div>}
@@ -191,6 +195,45 @@ function TodayCard({ plan, books, log, today, save, onFinished }) {
       </div>
       <DoneForm st={st} books={books} plan={plan} save={save} today={today} onFinished={onFinished} />
     </Card>
+  );
+}
+
+// The daily book(s): today's entry, a check box and one optional line
+function DailyBox({ items, entry, today, save }) {
+  const saved = entry?.recap?.daily || {};
+  const [notes, setNotes] = useState(() => Object.fromEntries(items.map(d => [d.bookId, saved[d.bookId]?.note || ""])));
+  const [editing, setEditing] = useState({});
+  const write = (d, patch) => {
+    const cur = saved[d.bookId] || {};
+    const next = { day: d.day, done: !!cur.done, note: cur.note || "", ...patch };
+    save({ log: [{ ...(entry || {}), date: today, done: !!entry?.done, recap: { ...(entry?.recap || {}), daily: { ...saved, [d.bookId]: next } } }] });
+  };
+  return (
+    <div style={{ display: "grid", gap: 8, marginBottom: 12, paddingBottom: 12, borderBottom: `1px solid ${C.border}` }}>
+      {items.map(d => {
+        const cur = saved[d.bookId] || {}, open = editing[d.bookId] ?? (!cur.done || !cur.note);
+        return (
+          <div key={d.bookId} style={{ display: "grid", gap: 6 }}>
+            <label className="no-wrap" style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 15, cursor: "pointer" }}>
+              <input type="checkbox" checked={!!cur.done} onChange={e => write(d, { done: e.target.checked })} style={{ width: 18, height: 18 }} />
+              <span style={{ flex: 1, minWidth: 0, textDecoration: cur.done ? "none" : "none", color: cur.done ? C.muted : C.text }}>🙏 <b>{R.dailyTitle(d.title)}</b>: day {d.day}</span>
+              {cur.done && <span style={{ color: C.accent, fontSize: 12, fontWeight: 700 }}>✓</span>}
+            </label>
+            {cur.done && cur.note && !open && (
+              <div style={{ fontSize: 13, color: C.muted, marginLeft: 28 }}>"{cur.note}" <Button small kind="ghost" onClick={() => setEditing(x => ({ ...x, [d.bookId]: true }))}>Edit</Button></div>
+            )}
+            {open && (
+              <div className="no-wrap" style={{ display: "flex", gap: 8, marginLeft: 28 }}>
+                <input style={{ ...inputStyle, flex: 1, minWidth: 0 }} placeholder="What stuck with you today? (optional)" value={notes[d.bookId] || ""}
+                  onChange={e => setNotes(x => ({ ...x, [d.bookId]: e.target.value }))}
+                  onKeyDown={e => { if (e.key === "Enter") { write(d, { note: (notes[d.bookId] || "").trim(), done: true }); setEditing(x => ({ ...x, [d.bookId]: false })); } }} />
+                <Button small onClick={() => { write(d, { note: (notes[d.bookId] || "").trim(), done: true }); setEditing(x => ({ ...x, [d.bookId]: false })); }}>Save</Button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -218,11 +261,13 @@ function DoneForm({ st, books, plan, save, today, onFinished, mode = "today" }) 
   const [sideBook, setSideBook] = useState(e?.side?.bookId || nextSide?.bookId || sideBooks[0]?.id || "");
   const [sidePage, setSidePage] = useState(e?.side?.page ?? "");
   const [idea, setIdea] = useState(e?.recap?.idea || ""), [why, setWhy] = useState(e?.recap?.why || ""), [use, setUse] = useState(e?.recap?.use || "");
+  const [sideIdea, setSideIdea] = useState(e?.recap?.sideIdea || "");
   if (st.done && !open && (e?.main || e?.recap)) return (
     <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
       {e.recap?.idea && <div><b>Idea:</b> {e.recap.idea}</div>}
       {e.recap?.why && <div><b>Why it matters:</b> {e.recap.why}</div>}
       {e.recap?.use && <div><b>How I'll use it:</b> {e.recap.use}</div>}
+      {e.recap?.sideIdea && <div><b>Side idea:</b> {e.recap.sideIdea}</div>}
       <div><Button small kind="ghost" onClick={() => setOpen(true)}>Edit</Button></div>
     </div>
   );
@@ -235,7 +280,7 @@ function DoneForm({ st, books, plan, save, today, onFinished, mode = "today" }) 
       main: bookId && page !== "" ? { bookId, page: Number(page) } : e?.main,
       side: goalSide ? (sideDone ? { bookId: goalSide.bookId, page: goalSide.page } : undefined)
         : (sideBook && sidePage !== "" ? { bookId: sideBook, page: Number(sidePage) } : e?.side),
-      recap: { idea: idea.trim(), why: why.trim(), use: use.trim() },
+      recap: { ...(e?.recap || {}), idea: idea.trim(), why: why.trim(), use: use.trim(), sideIdea: sideIdea.trim() }, // keeps the daily book's check-off
     };
     save({ log: [entry] });
     setOpen(false);
@@ -262,26 +307,45 @@ function DoneForm({ st, books, plan, save, today, onFinished, mode = "today" }) 
       <Field label="1. The idea"><input style={inputStyle} value={idea} onChange={x => setIdea(x.target.value)} /></Field>
       <Field label="2. Why it matters"><input style={inputStyle} value={why} onChange={x => setWhy(x.target.value)} /></Field>
       <Field label="3. How I'll use it in trading or business"><input style={inputStyle} value={use} onChange={x => setUse(x.target.value)} /></Field>
+      {(goalSide || sideBooks.length > 0) && <Field label="Side reading: one idea worth keeping (optional)"><input style={inputStyle} value={sideIdea} onChange={x => setSideIdea(x.target.value)} /></Field>}
       <div style={{ display: "flex", gap: 10 }}><Button kind="primary" onClick={submit}>Save</Button><Button kind="ghost" onClick={() => setOpen(false)}>Cancel</Button></div>
     </div>
   );
 }
 
-function SundayCard({ plan, books, log, today, entry, save, extra }) {
+function SundayCard({ plan, books, log, today, entry, save, extra, daily }) {
   const reviewed = entry?.note != null && entry?.note !== ""; // the review saves your idea for the week
   const from = R.weekStart(R.iso(new Date(R.parse(today).getTime() - 86400000)));
   const recaps = R.recapsBetween(log, from, today);
+  const extras = R.weekExtras(log, books, from, today);
   const [note, setNote] = useState(entry?.note || "");
+  const [bestSide, setBestSide] = useState(entry?.recap?.review?.side || "");
+  const [bestDaily, setBestDaily] = useState(entry?.recap?.review?.daily || "");
   return (
     <Card title={`Sunday review · ${fmt(today)}`} right={reviewed ? <span style={{ color: C.accent, fontWeight: 700 }}>✓ Done</span> : null}>
+      {daily}
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>Re-read this week's recaps (10 minutes), then pick one idea to use this week. Behind? Sunday is a good day to catch up.</div>
       {recaps.length === 0 ? <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>No recaps saved this week.</div> : (
         <div style={{ display: "grid", gap: 10, marginBottom: 12 }}>
           {recaps.map(r => <RecapRow key={r.id} r={r} books={books} />)}
         </div>
       )}
+      {extras.side.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>Side reading ideas</div>
+          {extras.side.map((x, i) => <div key={i} style={{ fontSize: 13, marginBottom: 4 }}><span style={{ color: C.muted }}>{fmt(x.date)}{x.book ? ` · ${R.shortTitle(x.book.title)}` : ""}:</span> {x.idea}</div>)}
+        </div>
+      )}
+      {extras.daily.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>What stuck with you (daily)</div>
+          {extras.daily.map((x, i) => <div key={i} style={{ fontSize: 13, marginBottom: 4 }}><span style={{ color: C.muted }}>Day {x.day}{x.book ? ` · ${R.dailyTitle(x.book.title)}` : ""}:</span> {x.note}</div>)}
+        </div>
+      )}
       <Field label="The idea I'll apply this week"><input style={inputStyle} value={note} onChange={x => setNote(x.target.value)} placeholder="e.g. a journal rule, a habit, or a change to how I review trades" /></Field>
-      <div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => save({ log: [{ ...(entry || {}), date: today, done: true, note: note.trim() || "✓" }] })}>{reviewed ? "Update" : "✓ Done reviewing"}</Button></div>
+      {(extras.side.length > 0 || R.planBooks(books, plan.year, "side").length > 0) && <div style={{ marginTop: 8 }}><Field label="Best side idea this week (optional)"><input style={inputStyle} value={bestSide} onChange={x => setBestSide(x.target.value)} /></Field></div>}
+      {(extras.daily.length > 0 || R.planBooks(books, plan.year, R.DAILY).length > 0) && <div style={{ marginTop: 8 }}><Field label="The daily reading that hit hardest (optional)"><input style={inputStyle} value={bestDaily} onChange={x => setBestDaily(x.target.value)} placeholder="e.g. Day 3: …" /></Field></div>}
+      <div style={{ marginTop: 10 }}><Button kind="primary" onClick={() => save({ log: [{ ...(entry || {}), date: today, done: true, note: note.trim() || "✓", recap: { ...(entry?.recap || {}), review: { side: bestSide.trim(), daily: bestDaily.trim() } } }] })}>{reviewed ? "Update" : "✓ Done reviewing"}</Button></div>
       {extra && <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${C.border}` }}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>Catching up or reading ahead today?</div>{extra}
       </div>}
@@ -371,6 +435,22 @@ function PlanCard({ plan, books, log, today, save, saveBooks, ensurePlan, onEdit
         </div>
       )}
       {settings && <PlanSettings plan={plan} books={books} log={log} save={save} onClose={() => setSettings(false)} respread={respread} keepPace={keepPace} />}
+      {R.planBooks(books, plan.year, R.DAILY).length > 0 && (
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, textTransform: "uppercase", marginBottom: 6 }}>Daily (every day, not counted in pages/day)</div>
+          {R.planBooks(books, plan.year, R.DAILY).map(b => {
+            const pr = R.dailyProgress(b, log), d = R.dailyFor(plan, b, today);
+            return (
+              <div key={b.id} className="drill-row no-wrap" onClick={() => onOpen(b.id)} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13, padding: "6px 2px", cursor: "pointer" }}>
+                <span style={{ flex: 1, minWidth: 0 }}>🙏 <b>{b.title}</b><div style={{ fontSize: 12, color: C.muted }}>{d ? `Today: day ${d.day} of ${pr.total}` : today < plan.start ? `Starts ${fmt(plan.start)}` : `${pr.total} days`} · {pr.done} day{pr.done === 1 ? "" : "s"} done</div></span>
+                {!phone && <span style={{ width: 130 }}><ProgressBar value={pr.done} max={pr.total} /></span>}
+                {!phone && <Button small kind="ghost" onClick={e => { e.stopPropagation(); onEdit(b); }}>Edit</Button>}
+                <span style={{ color: C.muted }}>›</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {R.TRACKS.map(track => {
         const list = R.planBooks(books, plan.year, track);
         if (!list.length) return null;
@@ -454,7 +534,7 @@ function WeekAhead({ plan, books, today, log }) {
     <Card collapse="r_week" defaultOpen title="Coming up">
       <div style={{ display: "grid", gap: 4 }}>
         {days.map(d => <div key={d.date} className="no-wrap" style={{ fontSize: 13, display: "flex", gap: 10 }}>
-          <span style={{ color: C.muted, fontFamily: MONO, width: 90, flexShrink: 0 }}>{fmt(d.date)}</span><span>{done.has(d.date) ? "✓ " : ""}{R.dayLabel(d, books)}</span>
+          <span style={{ color: C.muted, fontFamily: MONO, width: 90, flexShrink: 0 }}>{fmt(d.date)}</span><span>{done.has(d.date) ? "✓ " : ""}{R.dayLabel(d, books)}{R.dailyToday(plan, books, d.date).map(x => <span key={x.bookId} style={{ color: C.muted }}> · 🙏 day {x.day}</span>)}</span>
         </div>)}
       </div>
     </Card>
@@ -466,6 +546,7 @@ function WeekAhead({ plan, books, today, log }) {
 const STATUS_ORDER = { reading: 0, scheduled: 1, library: 2, finished: 3 };
 function statusText(i) {
   if (i.status === "finished") return { text: `Finished ${fmt(i.finished)}${i.finished.slice(0, 4) !== String(new Date().getFullYear()) ? ` ${i.finished.slice(0, 4)}` : ""}`, color: C.accent };
+  if (i.status === "reading" && i.daily) return { text: `Daily · ${i.read} of ${i.length} days done · ${i.pct}%`, color: C.blue };
   if (i.status === "reading") return { text: i.book.unitLabel ? `Reading · ${i.pct}%` : `Reading · p. ${i.page} of ${R.printed(i.book, i.length)} · ${i.pct}%`, color: C.blue };
   if (i.status === "scheduled") {
     if (i.late) return { text: `Not started · was due ${fmt(i.span.from)}`, color: C.yellow };
@@ -616,12 +697,16 @@ function BookModal({ book, onClose, onSave }) {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
           <Field label="Pages to read" hint="Your copy's page count"><input type="number" style={inputStyle} value={f.pages} onChange={e => set("pages", e.target.value)} /></Field>
           <Field label="Starts on printed page" hint="Usually 1"><input type="number" style={inputStyle} value={f.firstPage} onChange={e => set("firstPage", e.target.value)} /></Field>
-          <Field label="Track"><select style={inputStyle} value={f.track} onChange={e => set("track", e.target.value)}><option value="main">Main (one at a time)</option><option value="side">Side (a little each day)</option></select></Field>
+          <Field label="Track"><select style={inputStyle} value={f.track} onChange={e => set("track", e.target.value)}><option value="main">Main (one at a time)</option><option value="side">Side (a little each day)</option><option value="daily">Daily (one entry every day, e.g. a 365-day devotional)</option></select></Field>
         </div>
+        {f.track === "daily" && <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>Daily books get one entry a day, Sundays too: day 1 is your plan's first day. Missing a day doesn't pile up, and they don't count toward your pages-per-day limit.</div>}
+        {f.track === "daily" ? (
+          <Field label="How many days" hint="Usually 365"><input type="number" style={inputStyle} value={f.unitCount || 365} onChange={e => setF(x => ({ ...x, unitLabel: "day", unitCount: e.target.value }))} /></Field>
+        ) :
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           <Field label="Show progress as" hint="Pages still set the pace"><select style={inputStyle} value={f.unitLabel || ""} onChange={e => set("unitLabel", e.target.value)}><option value="">Pages</option><option value="lesson">Lessons</option><option value="chapter">Chapters</option><option value="interview">Interviews</option></select></Field>
           {f.unitLabel && <Field label={`How many ${f.unitLabel}s`}><input type="number" style={inputStyle} value={f.unitCount} onChange={e => set("unitCount", e.target.value)} /></Field>}
-        </div>
+        </div>}
         <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
           <Field label="Note (optional)" hint="e.g. edition, missing pages"><input style={inputStyle} value={f.note} onChange={e => set("note", e.target.value)} /></Field>
           <Field label="Finished on (optional)" hint="For a book you've already read"><input type="date" style={inputStyle} value={f.finishedOn || ""} onChange={e => set("finishedOn", e.target.value || null)} /></Field>
@@ -686,7 +771,7 @@ function BookDetail({ info, years, onClose, onYear, onEdit, onDelete, onSummary 
         <Cover book={b} size={72} />
         <div style={{ minWidth: 0, flex: 1 }}>
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>
-        {b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s (${b.pages} pages)` : `${b.pages} pages`} · {b.track === "side" ? "side reading" : "main book"}{b.note ? ` · ${b.note}` : ""}
+        {b.author} · {b.unitLabel ? `${b.unitCount} ${b.unitLabel}s (${b.pages} pages)` : `${b.pages} pages`} · {b.track === "side" ? "side reading" : b.track === "daily" ? "daily reading (one entry a day)" : "main book"}{b.note ? ` · ${b.note}` : ""}
       </div>
       <div style={{ fontSize: 14, color: st.color, fontWeight: 600, marginBottom: 8 }}>{st.text}</div>
       <div style={{ marginBottom: 10 }}><ProgressBar value={info.read} max={info.length} color={done ? C.accent : C.blue} /></div>

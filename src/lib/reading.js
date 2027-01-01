@@ -24,7 +24,7 @@ const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); retu
 export const weekday = s => parse(s).getDay(); // 0 = Sunday
 const r1 = n => Math.round(n * 10) / 10;
 
-export const TRACKS = ["main", "side"];
+export const TRACKS = ["main", "side"]; // paced by pages. "daily" books (one entry every day, e.g. a devotional) are separate: see below
 export const bookLength = b => Math.max(1, Math.round(Number(b.pages) || 1));
 export const printed = (b, offset) => (Number(b.firstPage) || 1) + offset - 1;
 export const toOffset = (b, page) => Math.max(0, Math.min(bookLength(b), Number(page) - (Number(b.firstPage) || 1) + 1));
@@ -279,6 +279,12 @@ export function bookInfo(book, books, plans = [], log = [], today = iso(new Date
   const span = days.length ? { from: days[0], to: days.at(-1) } : null;
   const pct = length ? Math.round((read / length) * 100) : 0;
   const base = { book, length, read, pct, recaps, plan, span, started: mine[0]?.date || null, page: read ? printed(book, read) : null };
+  if (isDaily(book)) { // daily books: days checked off, not pages
+    const pr = dailyProgress(book, log);
+    const dspan = plan ? { from: plan.start, to: dailyFor(plan, book, plan.end) ? plan.end : addDays(plan.start, pr.total - 1) } : null;
+    return { ...base, daily: true, length: pr.total, read: pr.done, pct: Math.round((pr.done / pr.total) * 100), span: dspan, started: log.filter(e => e.recap?.daily?.[book.id]?.done).map(e => e.date).sort()[0] || null,
+      status: pr.done >= pr.total ? "finished" : pr.done > 0 ? "reading" : book.planYear != null ? "scheduled" : "library", page: null, late: false, finished: pr.last };
+  }
   if (fin) return { ...base, status: "finished", read: length, pct: 100, finished: fin.finished, started: fin.started, days: fin.days };
   if (read > 0) return { ...base, status: "reading" };
   if (book.planYear != null) return { ...base, status: "scheduled", late: !!(span && span.from < today) };
@@ -307,4 +313,43 @@ export function autoRespread(plan, books, log, today) {
   const schedule = buildSchedule(plan, books, { from, pos });
   if (JSON.stringify(schedule) === JSON.stringify(plan.schedule)) return null; // already spread this way
   return { ...plan, schedule, builtOn: today };
+}
+
+// ── Daily books ──────────────────────────────────────────────────────────────
+// A book read one entry a day, every day (Sundays too), e.g. a 365-day devotional.
+// Day 1 is the plan's first day. Missing a day doesn't pile up: you just read today's.
+// It isn't part of the page pace or the daily page limit. Checking it off and its
+// one-line note live in the day's log entry: recap.daily[bookId] = { day, done, note }.
+// The side book's optional one-liner is recap.sideIdea; Sunday's picks are recap.review.
+export const DAILY = "daily";
+export const isDaily = b => (b?.track || "main") === DAILY;
+export const dailyCount = b => Math.max(1, Number(b?.unitCount) || 365);
+const monthDay = s => parse(s).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+export const dailyTitle = t => { const s = shortTitle(t); return s.length > 24 ? s.split(" ").slice(0, 3).join(" ") : s; };
+
+export function dailyFor(plan, book, date) {
+  if (!plan || !book || date < plan.start || date > plan.end) return null;
+  const n = Math.round((parse(date) - parse(plan.start)) / 86400000) + 1;
+  if (n < 1 || n > dailyCount(book)) return null;
+  return { bookId: book.id, day: n, date, title: book.title, label: `${dailyTitle(book.title)}: day ${n} · ${monthDay(date)}` };
+}
+export const dailyToday = (plan, books, date) => planBooks(books, plan?.year, DAILY).map(b => dailyFor(plan, b, date)).filter(Boolean);
+export const dailyDone = (entry, bookId) => !!entry?.recap?.daily?.[bookId]?.done;
+export const dailyLabel = (plan, books, date) => dailyToday(plan, books, date).map(d => d.label).join(" · ");
+
+// How many days of a daily book you've checked off (and the last one)
+export function dailyProgress(book, log = []) {
+  const days = log.filter(e => e.recap?.daily?.[book.id]?.done).map(e => e.date).sort();
+  return { done: days.length, last: days.at(-1) || null, total: dailyCount(book) };
+}
+
+// This week's side-book ideas and daily-book notes (for the Sunday review)
+export function weekExtras(log, books, from, to) {
+  const inWeek = log.filter(e => e.date >= from && e.date <= to).sort((a, b) => a.date.localeCompare(b.date));
+  const side = inWeek.filter(e => e.recap?.sideIdea).map(e => ({ date: e.date, idea: e.recap.sideIdea, book: books.find(b => b.id === e.side?.bookId) || null }));
+  const daily = [];
+  for (const e of inWeek) for (const [bookId, d] of Object.entries(e.recap?.daily || {})) {
+    if (d?.note) daily.push({ date: e.date, day: d.day, note: d.note, book: books.find(b => b.id === bookId) || null });
+  }
+  return { side, daily };
 }

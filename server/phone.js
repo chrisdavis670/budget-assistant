@@ -24,7 +24,7 @@ import { weekAhead, weekText, weekEvent } from "../src/lib/week.js";
 import { goalProgress, STATUS_WORDS } from "../src/lib/goals.js";
 import { cancelledBills } from "../src/lib/bills.js";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 const env = name => (globalThis.Deno ? Deno.env.get(name) : globalThis.process?.env?.[name]) || "";
 
 // ── Database (your Supabase project, read-only use) ──────────────────────────
@@ -185,6 +185,10 @@ export const TOOLS = [
       idea: { type: "string" }, why: { type: "string", description: "Why it matters" }, use: { type: "string", description: "How they'll use it in trading or business" },
       recap: { type: "string", description: "Free-text recap, if not split into idea/why/use (lines are split in order)" },
       apply_idea: { type: "string", description: "Sunday review: the idea they'll apply this week" },
+      side_idea: { type: "string", description: "Optional one line for the side book: one idea worth keeping" },
+      daily_done: { type: "boolean", description: "They read today's entry of their daily book (e.g. a 365-day devotional). Default true when they say they did it." },
+      daily_note: { type: "string", description: "Optional one line for the daily book: what stuck with them today" },
+      only_daily: { type: "boolean", description: "true when they ONLY did the daily book (don't check off the main reading)" },
       done: { type: "boolean", description: "Default true. false = un-check the day" },
     } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -393,6 +397,16 @@ const findBook = (books, q) => { const s = String(q || "").toLowerCase().trim();
 const recapText = r => [r.idea && `Idea: ${r.idea}`, r.why && `Why: ${r.why}`, r.use && `Use: ${r.use}`].filter(Boolean).join(" | ");
 
 function readingToday(args, data, today) {
+  const r = readingTodayCore(args, data, today);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso(today);
+  const plan = planFor(data, date);
+  const items = plan ? RD.dailyToday(plan, data.readingBooks || [], date) : [];
+  if (!items.length || r === NO_PLAN) return r;
+  const entry = (data.readingLog || []).filter(e => e.date === date).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
+  const lines = items.map(d => { const x = entry?.recap?.daily?.[d.bookId]; return `Daily: ${d.title}, day ${d.day}${x?.done ? " — ✓ done" : ""}${x?.note ? ` ("${x.note}")` : ""}. (Every day; doesn't pile up if missed.)`; });
+  return { ...r, text: `${r.text}\n${lines.join("\n")}`, data: { ...(r.data || {}), daily: items.map(d => ({ book: d.title, day: d.day, done: !!entry?.recap?.daily?.[d.bookId]?.done })) } };
+}
+function readingTodayCore(args, data, today) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso(today);
   const plan = planFor(data, date);
   if (!plan) return NO_PLAN;
@@ -483,9 +497,9 @@ export async function runWriteTool(name, args = {}, data, today, opts = {}) {
   const existing = st.entry;
   // Start from what's already logged that day, so a Sunday review and pages read that day live together
   const { user_id: _u, ...prev } = existing || {};
-  const entry = { ...prev, id: existing?.id || rid(), date, done: args.done !== false, updatedAt: new Date().toISOString() };
+  const entry = { ...prev, id: existing?.id || rid(), date, done: args.only_daily ? !!existing?.done : args.done !== false, updatedAt: new Date().toISOString() };
   if (st.isSunday && args.apply_idea) entry.note = String(args.apply_idea).trim();
-  if (!st.isSunday || args.page_reached != null || args.book) {
+  if (!args.only_daily && (!st.isSunday || args.page_reached != null || args.book)) {
     let named = findBook(RD.planBooks(books, plan.year, "main"), args.book);
     const goal = st.tracks.main.goal;
     // A page number on a day that finishes one book and starts the next: credit the book it belongs to
@@ -502,8 +516,16 @@ export async function runWriteTool(name, args = {}, data, today, opts = {}) {
     else if (sg && args.side_reading_done !== false) entry.side = { bookId: sg.bookId, page: sg.page };
     let { idea, why, use } = args;
     if (!idea && args.recap) [idea, why, use] = String(args.recap).split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9])/).map(x => x.trim()).filter(Boolean);
-    const recap = { idea: (idea || existing?.recap?.idea || "").trim(), why: (why || existing?.recap?.why || "").trim(), use: (use || existing?.recap?.use || "").trim() };
-    if (recap.idea || recap.why || recap.use) entry.recap = recap;
+    const recap = { ...(existing?.recap || {}), idea: (idea || existing?.recap?.idea || "").trim(), why: (why || existing?.recap?.why || "").trim(), use: (use || existing?.recap?.use || "").trim() };
+    if (recap.idea || recap.why || recap.use || existing?.recap) entry.recap = recap;
+  }
+  // Side book one-liner and the daily book (one entry a day; stored in the day's recap)
+  if (args.side_idea) entry.recap = { ...(entry.recap || existing?.recap || {}), sideIdea: String(args.side_idea).trim() };
+  const dailies = RD.dailyToday(plan, books, date);
+  if (dailies.length && (args.daily_done != null || args.daily_note || args.only_daily)) {
+    const cur = { ...((entry.recap || existing?.recap || {}).daily || {}) };
+    for (const d of dailies) cur[d.bookId] = { ...(cur[d.bookId] || {}), day: d.day, done: args.daily_done !== false, ...(args.daily_note ? { note: String(args.daily_note).trim() } : {}) };
+    entry.recap = { ...(entry.recap || existing?.recap || {}), daily: cur };
   }
   await dbWrite("reading_log?on_conflict=id", { body: [{ ...TABLES.readingLog.toRow(entry), user_id: data.userId }], ...opts });
   // What's next
@@ -523,7 +545,9 @@ export async function runWriteTool(name, args = {}, data, today, opts = {}) {
   const next = (plan.schedule || []).find(d => d.date > date);
   const lines = [
     entry.done ? `✓ Checked off ${fmtDay(date)}${entry.main ? ` — ${books.find(b => b.id === entry.main.bookId)?.title}, p. ${entry.main.page}` : ""}.` : `Un-checked ${fmtDay(date)}.`,
-    entry.recap ? `Recap saved: ${recapText(entry.recap)}` : !st.isSunday && entry.done ? "No recap saved yet — a 3-line recap (idea, why it matters, how to use it) helps it stick." : "",
+    ...dailies.map(d => entry.recap?.daily?.[d.bookId]?.done ? `✓ ${d.title}: day ${d.day} done${entry.recap.daily[d.bookId].note ? ` — "${entry.recap.daily[d.bookId].note}"` : ""}.` : `Daily reading not checked yet: ${d.title}, day ${d.day}.`),
+    entry.recap?.sideIdea ? `Side idea saved: ${entry.recap.sideIdea}` : "",
+    args.only_daily ? "" : entry.recap?.idea || entry.recap?.use ? `Recap saved: ${recapText(entry.recap)}` : !st.isSunday && entry.done ? "No recap saved yet — a 3-line recap (idea, why it matters, how to use it) helps it stick." : "",
     st.isSunday && entry.note ? `This week's idea to apply: ${entry.note}` : "",
     st2.starts ? `The plan starts ${fmtDay(st2.starts)}.` : st2.tracks.main.behindDays ? `Still about ${st2.tracks.main.behindPages} pages behind.` : st2.tracks.main.aheadPages ? `${st2.tracks.main.aheadPages} pages ahead.` : "On track.",
     respread ? "They're ahead, so the rest of the plan was spread again: same end date, a little less each day, and the next books start sooner." : "",

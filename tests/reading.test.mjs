@@ -181,3 +181,29 @@ test("reading: reading ahead (even before Jan 1) re-spreads the rest so it still
   const log3 = [{ id: "e3", date: "2027-01-08", done: true, main: { bookId: thinketh.id, page: 5 } }];
   assert.equal(R.autoRespread(plan, books, log3, "2027-01-08"), null);
 });
+
+test("daily book: one entry every day, calendar shows it, Sunday review extras", async () => {
+  const R = await import("../src/lib/reading.js");
+  const { readingEvents } = await import("../src/lib/calendar.js");
+  const books = [{ id: "m", title: "Mindset", pages: 60, firstPage: 1, track: "main", planYear: 2027, position: 0 },
+                 { id: "d", title: "Prevail 365 Days Of Enduring Strength From God's Word", pages: 380, track: "daily", unitCount: 365, planYear: 2027 }];
+  const plan = R.newPlan(2027, { start: "2027-01-01" });
+  plan.schedule = R.buildSchedule(plan, books);
+  assert.ok(plan.schedule.every(d => [...d.main, ...d.side].every(s => s.bookId === "m")), "daily book isn't in the page schedule");
+  assert.equal(R.pace(plan, books).side, 0);
+  assert.equal(R.dailyFor(plan, books[1], "2027-01-01").day, 1);
+  assert.equal(R.dailyFor(plan, books[1], "2027-01-03").day, 3);   // a Sunday still counts
+  assert.equal(R.dailyFor(plan, books[1], "2027-12-31").day, 365);
+  assert.equal(R.dailyFor(plan, books[1], "2026-12-31"), null);
+  const ev = readingEvents({ plans: [plan], books, log: [] }, "2027-01-01", "2027-01-10");
+  assert.match(ev.find(e => e.date === "2027-01-01").title, /Prevail 365 Days: day 1/);
+  assert.match(ev.find(e => e.date === "2027-01-03" && e.review).title, /Weekly reading review · Prevail 365 Days: day 3/);
+  // every day of the range has the daily entry somewhere
+  for (let i = 1; i <= 10; i++) { const d = `2027-01-${String(i).padStart(2, "0")}`; assert.ok(ev.some(e => e.date === d && /day \d+/.test(e.title)), d); }
+  const log = [{ id: "a", date: "2027-01-04", done: true, side: { bookId: "m" }, recap: { idea: "x", sideIdea: "Side thought", daily: { d: { day: 4, done: true, note: "Be still" } } } },
+               { id: "b", date: "2027-01-05", done: false, recap: { daily: { d: { day: 5, done: true } } } }];
+  assert.deepEqual(R.dailyProgress(books[1], log), { done: 2, last: "2027-01-05", total: 365 });
+  const ex = R.weekExtras(log, books, "2027-01-04", "2027-01-10");
+  assert.equal(ex.side[0].idea, "Side thought"); assert.equal(ex.daily[0].note, "Be still"); assert.equal(ex.daily.length, 1);
+  assert.equal(R.bookInfo(books[1], books, [plan], log, "2027-01-06").read, 2);
+});

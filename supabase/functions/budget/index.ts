@@ -786,6 +786,21 @@ function autoRespread(plan, books, log, today) {
   if (JSON.stringify(schedule) === JSON.stringify(plan.schedule)) return null;
   return { ...plan, schedule, builtOn: today };
 }
+var DAILY = "daily";
+var dailyCount = (b) => Math.max(1, Number(b?.unitCount) || 365);
+var monthDay = (s) => parse3(s).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+var dailyTitle = (t) => {
+  const s = shortTitle(t);
+  return s.length > 24 ? s.split(" ").slice(0, 3).join(" ") : s;
+};
+function dailyFor(plan, book, date) {
+  if (!plan || !book || date < plan.start || date > plan.end) return null;
+  const n = Math.round((parse3(date) - parse3(plan.start)) / 864e5) + 1;
+  if (n < 1 || n > dailyCount(book)) return null;
+  return { bookId: book.id, day: n, date, title: book.title, label: `${dailyTitle(book.title)}: day ${n} \xB7 ${monthDay(date)}` };
+}
+var dailyToday = (plan, books, date) => planBooks(books, plan?.year, DAILY).map((b) => dailyFor(plan, b, date)).filter(Boolean);
+var dailyLabel = (plan, books, date) => dailyToday(plan, books, date).map((d) => d.label).join(" \xB7 ");
 
 // src/lib/calendar.js
 var pad4 = (n) => String(n).padStart(2, "0");
@@ -952,25 +967,35 @@ function readingEvents({ plans = [], books = [], log = [] }, start, end) {
   const done = new Map(log.filter((e) => e.done).map((e) => [e.date, e]));
   for (const plan of plans) {
     const time = plan.reminderTime || "09:00";
+    const covered = /* @__PURE__ */ new Set();
+    const withDaily = (text, date) => {
+      const d = dailyLabel(plan, books, date);
+      return d ? text ? `${text} \xB7 ${d}` : d : text;
+    };
     for (const d of plan.schedule || []) {
       if (d.date < start || d.date > end) continue;
       const st = done.get(d.date);
+      covered.add(d.date);
       out.push({
         id: `read-${d.date}`,
         date: d.date,
         kind: "reading",
         time,
         minutes: 30,
-        title: dayLabel(d, books, { short: true }),
-        full: dayLabel(d, books),
+        title: withDaily(dayLabel(d, books, { short: true }), d.date),
+        full: withDaily(dayLabel(d, books), d.date),
         done: !!st,
         recap: st?.recap || null
       });
     }
     for (let x = parse4(start > plan.start ? start : plan.start); iso4(x) <= (end < plan.end ? end : plan.end); x = addDays4(x, 1)) {
-      if (x.getDay() !== 0) continue;
       const day2 = iso4(x), st = done.get(day2);
-      out.push({ id: `review-${day2}`, date: day2, kind: "reading", review: true, time, minutes: 15, title: "Weekly reading review", done: !!st, note: st?.note || "" });
+      if (x.getDay() === 0) {
+        out.push({ id: `review-${day2}`, date: day2, kind: "reading", review: true, time, minutes: 15, title: withDaily("Weekly reading review", day2), done: !!st, note: st?.note || "" });
+      } else if (!covered.has(day2)) {
+        const d = dailyLabel(plan, books, day2);
+        if (d) out.push({ id: `daily-${day2}`, date: day2, kind: "reading", time, minutes: 10, title: d, full: d, done: false });
+      }
     }
   }
   return out;
@@ -1482,7 +1507,7 @@ function weekEvent(w, today = /* @__PURE__ */ new Date(), text = weekText(w)) {
 }
 
 // server/phone.js
-var VERSION = "1.2.0";
+var VERSION = "1.3.0";
 var env = (name) => (globalThis.Deno ? Deno.env.get(name) : globalThis.process?.env?.[name]) || "";
 function dbKey() {
   try {
@@ -1669,6 +1694,10 @@ var TOOLS = [
       use: { type: "string", description: "How they'll use it in trading or business" },
       recap: { type: "string", description: "Free-text recap, if not split into idea/why/use (lines are split in order)" },
       apply_idea: { type: "string", description: "Sunday review: the idea they'll apply this week" },
+      side_idea: { type: "string", description: "Optional one line for the side book: one idea worth keeping" },
+      daily_done: { type: "boolean", description: "They read today's entry of their daily book (e.g. a 365-day devotional). Default true when they say they did it." },
+      daily_note: { type: "string", description: "Optional one line for the daily book: what stuck with them today" },
+      only_daily: { type: "boolean", description: "true when they ONLY did the daily book (don't check off the main reading)" },
       done: { type: "boolean", description: "Default true. false = un-check the day" }
     } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }
@@ -1873,6 +1902,20 @@ var findBook = (books, q) => {
 };
 var recapText = (r) => [r.idea && `Idea: ${r.idea}`, r.why && `Why: ${r.why}`, r.use && `Use: ${r.use}`].filter(Boolean).join(" | ");
 function readingToday(args, data, today) {
+  const r = readingTodayCore(args, data, today);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso7(today);
+  const plan = planFor(data, date);
+  const items = plan ? dailyToday(plan, data.readingBooks || [], date) : [];
+  if (!items.length || r === NO_PLAN) return r;
+  const entry = (data.readingLog || []).filter((e) => e.date === date).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
+  const lines = items.map((d) => {
+    const x = entry?.recap?.daily?.[d.bookId];
+    return `Daily: ${d.title}, day ${d.day}${x?.done ? " \u2014 \u2713 done" : ""}${x?.note ? ` ("${x.note}")` : ""}. (Every day; doesn't pile up if missed.)`;
+  });
+  return { ...r, text: `${r.text}
+${lines.join("\n")}`, data: { ...r.data || {}, daily: items.map((d) => ({ book: d.title, day: d.day, done: !!entry?.recap?.daily?.[d.bookId]?.done })) } };
+}
+function readingTodayCore(args, data, today) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(args.date || "") ? args.date : iso7(today);
   const plan = planFor(data, date);
   if (!plan) return NO_PLAN;
@@ -1972,9 +2015,9 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
   const st = readingStatus(plan, books, log, date);
   const existing = st.entry;
   const { user_id: _u, ...prev } = existing || {};
-  const entry = { ...prev, id: existing?.id || rid(), date, done: args.done !== false, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  const entry = { ...prev, id: existing?.id || rid(), date, done: args.only_daily ? !!existing?.done : args.done !== false, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
   if (st.isSunday && args.apply_idea) entry.note = String(args.apply_idea).trim();
-  if (!st.isSunday || args.page_reached != null || args.book) {
+  if (!args.only_daily && (!st.isSunday || args.page_reached != null || args.book)) {
     let named = findBook(planBooks(books, plan.year, "main"), args.book);
     const goal = st.tracks.main.goal;
     if (!named && args.page_reached != null && st.today) {
@@ -1993,8 +2036,15 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
     else if (sg && args.side_reading_done !== false) entry.side = { bookId: sg.bookId, page: sg.page };
     let { idea, why, use } = args;
     if (!idea && args.recap) [idea, why, use] = String(args.recap).split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9])/).map((x) => x.trim()).filter(Boolean);
-    const recap = { idea: (idea || existing?.recap?.idea || "").trim(), why: (why || existing?.recap?.why || "").trim(), use: (use || existing?.recap?.use || "").trim() };
-    if (recap.idea || recap.why || recap.use) entry.recap = recap;
+    const recap = { ...existing?.recap || {}, idea: (idea || existing?.recap?.idea || "").trim(), why: (why || existing?.recap?.why || "").trim(), use: (use || existing?.recap?.use || "").trim() };
+    if (recap.idea || recap.why || recap.use || existing?.recap) entry.recap = recap;
+  }
+  if (args.side_idea) entry.recap = { ...entry.recap || existing?.recap || {}, sideIdea: String(args.side_idea).trim() };
+  const dailies = dailyToday(plan, books, date);
+  if (dailies.length && (args.daily_done != null || args.daily_note || args.only_daily)) {
+    const cur = { ...(entry.recap || existing?.recap || {}).daily || {} };
+    for (const d of dailies) cur[d.bookId] = { ...cur[d.bookId] || {}, day: d.day, done: args.daily_done !== false, ...args.daily_note ? { note: String(args.daily_note).trim() } : {} };
+    entry.recap = { ...entry.recap || existing?.recap || {}, daily: cur };
   }
   await dbWrite("reading_log?on_conflict=id", { body: [{ ...TABLES.readingLog.toRow(entry), user_id: data.userId }], ...opts });
   const after = [...log.filter((e) => e.id !== entry.id), entry];
@@ -2012,7 +2062,9 @@ async function runWriteTool(name, args = {}, data, today, opts = {}) {
   const next = (plan.schedule || []).find((d) => d.date > date);
   const lines = [
     entry.done ? `\u2713 Checked off ${fmtDay(date)}${entry.main ? ` \u2014 ${books.find((b) => b.id === entry.main.bookId)?.title}, p. ${entry.main.page}` : ""}.` : `Un-checked ${fmtDay(date)}.`,
-    entry.recap ? `Recap saved: ${recapText(entry.recap)}` : !st.isSunday && entry.done ? "No recap saved yet \u2014 a 3-line recap (idea, why it matters, how to use it) helps it stick." : "",
+    ...dailies.map((d) => entry.recap?.daily?.[d.bookId]?.done ? `\u2713 ${d.title}: day ${d.day} done${entry.recap.daily[d.bookId].note ? ` \u2014 "${entry.recap.daily[d.bookId].note}"` : ""}.` : `Daily reading not checked yet: ${d.title}, day ${d.day}.`),
+    entry.recap?.sideIdea ? `Side idea saved: ${entry.recap.sideIdea}` : "",
+    args.only_daily ? "" : entry.recap?.idea || entry.recap?.use ? `Recap saved: ${recapText(entry.recap)}` : !st.isSunday && entry.done ? "No recap saved yet \u2014 a 3-line recap (idea, why it matters, how to use it) helps it stick." : "",
     st.isSunday && entry.note ? `This week's idea to apply: ${entry.note}` : "",
     st2.starts ? `The plan starts ${fmtDay(st2.starts)}.` : st2.tracks.main.behindDays ? `Still about ${st2.tracks.main.behindPages} pages behind.` : st2.tracks.main.aheadPages ? `${st2.tracks.main.aheadPages} pages ahead.` : "On track.",
     respread ? "They're ahead, so the rest of the plan was spread again: same end date, a little less each day, and the next books start sooner." : "",
