@@ -7,7 +7,11 @@ process.env.SUPABASE_SECRET_KEYS = JSON.stringify({ default: "sb_secret_test" })
 
 const UID = "u-1", ACCESS = "a".repeat(40), CAL = "c".repeat(40);
 const T = (id, date, amount, category, description, account = "Chase Checking") => ({ id, user_id: UID, date, amount, category, description, account, merchant: null, updated_at: "x" });
-const today = new Date(); const ym = d => d.toISOString().slice(0, 7);
+// "Today" as the server sees it (New York time, from the prefs below), so the sample months line up
+// even when the test computer's own clock (often UTC) is already in the next month.
+const nyParts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).split("-").map(Number);
+const today = new Date(nyParts[0], nyParts[1] - 1, nyParts[2]);
+const ym = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const m0 = new Date(today.getFullYear(), today.getMonth(), 1), m1 = new Date(today.getFullYear(), today.getMonth() - 1, 1), m2 = new Date(today.getFullYear(), today.getMonth() - 2, 1);
 const day = (m, d) => `${ym(new Date(m.getFullYear(), m.getMonth(), 15))}-${String(d).padStart(2, "0")}`;
 const DB = {
