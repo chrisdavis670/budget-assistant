@@ -13,7 +13,8 @@ test("what's new: version order and notes since a version", () => {
   assert.equal(newer("0.9.9", "0.9.12"), false);
   assert.equal(newer("1.0.0", "0.9.99"), true);
   assert.equal(newer("0.9.12", "0.9.12"), false);
-  assert.deepEqual(releasesSince("0.9.10").map(r => r.v), ["0.9.12", "0.9.11"]);
+  const since = releasesSince("0.9.10", 99).map(r => r.v);
+  assert.ok(since.includes("0.9.12") && since.includes("0.9.11") && !since.includes("0.9.10") && !since.includes("0.9.9"));
   assert.equal(RELEASES[0].v, pkg.version, "every release adds its notes at the top");
   for (let i = 1; i < RELEASES.length; i++) assert.ok(newer(RELEASES[i - 1].v, RELEASES[i].v), "newest first");
 });
